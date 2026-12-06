@@ -1,0 +1,352 @@
+// unkernel-cc: Claude Code in a single HTML file. No server and no install; it opens straight from disk (file://).
+//   1. The page opens on a key screen. Behind it the embedded Linux boots and Claude Code starts right away.
+//   2. Once the key is accepted the key screen goes away: Claude Code on the left, the work folder (~/work) and a
+//      shell on the right, a status bar below.
+// Linux runs in a Web Worker (machine.mjs, worker.mjs). The guest has no network; only Claude Code's API calls are
+// forwarded, by bridge.mjs, to fetch(). The real key stays on this side and is never given to the guest.
+import { FileIndex, sizeText } from "./files.mjs";
+import { cleanKey, keyProblem, verifyKey } from "./key.mjs";
+import { splitter } from "./layout.mjs";
+import { unpackParts } from "./loader.mjs";
+import { startMachine } from "./machine.mjs";
+import { runSelftest } from "./selftest.mjs";
+import { savedKey, savedLayout, WorkStore } from "./store.mjs";
+import { createTerminal } from "./terminal.mjs";
+import { API } from "./vm.mjs";
+
+const params = new URLSearchParams(location.search);
+const $ = (id) => document.getElementById(id);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const json = (name) => (params.get(name) ? JSON.parse(params.get(name)) : undefined);
+// Switches for tests and measurements (scripts/e2e.mjs sets them)
+const TEST = {
+  mock: params.get("mock") === "1",          // answer API calls from a built-in mock instead of the network
+  settings: json("settings"),                // Claude Code settings to install
+  env: { ...(params.get("jit") === "1" ? { BUN_JSC_useJIT: "1" } : {}), ...json("env") },
+  askTrust: params.get("trust") === "ask",   // show Claude Code's folder trust prompt every time, as it does by default
+};
+const INLINE = params.get("mode") === "inline";            // run Linux on the page thread instead of a Worker
+const ASSUME_KEY_OK = params.get("assumeKeyOk") === "1";   // for tests: accept the key without asking the API
+const timeline = { scriptStart: performance.now() };       // ms since navigation start, for measurements
+
+// ---- Status bar and startup progress ----
+const status = { phase: "starting", detail: "Unpacking", inflight: 0, requests: 0, last: null, save: "saved" };
+const index = new FileIndex();
+let statusFrame = 0;
+const renderStatusSoon = () => { statusFrame ||= requestAnimationFrame(renderStatus); };
+function renderStatus() {
+  statusFrame = 0;
+  const [state, text] = status.phase === "error" ? ["error", status.detail]
+    : status.phase === "ended" ? ["ended", "Claude Code exited"]
+    : status.phase !== "ready" ? ["starting", status.detail]
+    : status.inflight ? ["working", "Waiting for the API"] : ["ready", "Ready"];
+  $("st-state").dataset.state = state;
+  $("st-state-text").textContent = text;
+  const last = status.last;
+  $("st-api").textContent = !status.requests ? ""
+    : `API ${last ? `${last.error ? "failed" : last.status} in ${last.ms < 1000 ? `${last.ms} ms` : `${(last.ms / 1000).toFixed(1)} s`}` : "…"} · ${status.requests} request${status.requests === 1 ? "" : "s"}`;
+  $("st-api").classList.toggle("warn", !!last && (!!last.error || last.status >= 400));
+  const files = index.fileCount;
+  $("st-files").textContent = `${files} file${files === 1 ? "" : "s"}${files ? ` · ${sizeText(index.totalBytes)}` : ""} · ${{ saving: "Saving…", saved: "Saved", failed: "Not saved" }[status.save]}`;
+  $("st-files").classList.toggle("warn", status.save === "failed");
+}
+function setBoot(text, percent, cls = "") { // the progress line on the key screen
+  $("boot").textContent = text;
+  $("boot-bar").style.width = `${percent}%`;
+  $("boot-progress").setAttribute("aria-valuenow", String(percent));
+  $("boot").parentElement.className = `boot ${cls}`;
+}
+function setPhase(phase, detail = "") {
+  status.phase = phase; status.detail = detail;
+  renderStatusSoon();
+}
+
+// ---- API calls reported by the bridge ----
+const bridgeLog = []; // responses, for tests
+function onBridge(entry) {
+  if (entry.phase === "request") { status.inflight++; status.requests++; }
+  else if (entry.phase === "response") bridgeLog.push({ ...entry, at: performance.now() });
+  else { status.inflight = Math.max(0, status.inflight - 1); status.last = entry; } // done or error
+  renderStatusSoon();
+}
+
+// ---- The work folder: saved in this browser, listed on the right ----
+const store = new WorkStore();
+store.onState = (state) => { status.save = state; renderStatusSoon(); };
+function onFiles(puts, dels) {
+  index.apply(puts, dels);
+  store.save(puts, dels);
+  renderTreeSoon();
+  renderStatusSoon();
+}
+let treeTimer = 0;
+const renderTreeSoon = () => { treeTimer ||= setTimeout(renderTree, 100); };
+function renderTree() {
+  treeTimer = 0;
+  const rows = index.rows().map((r) => {
+    const row = document.createElement("button");
+    row.className = `row ${r.type}`;
+    row.dataset.path = r.path;
+    row.title = r.path.slice(1);
+    row.style.paddingLeft = `${10 + r.depth * 14}px`;
+    row.setAttribute("role", "treeitem");
+    const twist = document.createElement("span");
+    twist.className = "twist";
+    const name = document.createElement("span");
+    name.className = "name";
+    if (r.type === "dir") {
+      row.setAttribute("aria-expanded", String(r.open));
+      twist.textContent = r.open ? "▾" : "▸";
+      name.textContent = r.name;
+      row.append(twist, name);
+    } else {
+      name.textContent = r.type === "symlink" ? `${r.name} →` : r.name;
+      const size = document.createElement("span");
+      size.className = "size";
+      size.textContent = r.type === "file" ? sizeText(r.size) : "";
+      row.append(twist, name, size);
+    }
+    return row;
+  });
+  $("tree").replaceChildren(...rows);
+  $("empty").hidden = rows.length > 0;
+}
+$("tree").addEventListener("click", (e) => {
+  const row = e.target.closest(".row");
+  if (!row) return;
+  if (row.classList.contains("dir")) { index.toggle(row.dataset.path); renderTree(); }
+  else if (row.classList.contains("file")) openFile(row.dataset.path);
+});
+
+// Clicking a file shows it (read from what was saved) and offers a download.
+const IMAGE = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml" };
+let viewing = null; // { path, bytes, url }
+async function openFile(path) {
+  const entry = await store.get(path);
+  if (!entry || entry.type !== "file") return;
+  closeViewer();
+  viewing = { path, bytes: entry.data, url: null };
+  $("viewer-name").textContent = path.slice(1);
+  $("viewer-size").textContent = sizeText(entry.data.byteLength);
+  const type = IMAGE[path.split(".").pop().toLowerCase()];
+  let text = null;
+  if (!type && entry.data.byteLength <= 512 * 1024) { try { text = new TextDecoder("utf-8", { fatal: true }).decode(entry.data); } catch { /* not text */ } }
+  if (type) {
+    viewing.url = URL.createObjectURL(new Blob([entry.data], { type }));
+    $("viewer-img").src = viewing.url;
+    $("viewer-img").alt = path.slice(1);
+  } else {
+    $("viewer-text").textContent = text ?? `This file can't be shown here (${entry.data.byteLength > 512 * 1024 ? "it is too large" : "it is not text"}). Use Download to save it.`;
+    $("viewer-text").classList.toggle("note", text === null);
+  }
+  $("viewer-image").hidden = !type;
+  $("viewer-text").hidden = !!type;
+  $("viewer").hidden = false;
+  $("tree-wrap").hidden = true;
+}
+function closeViewer() {
+  if (viewing?.url) URL.revokeObjectURL(viewing.url);
+  viewing = null;
+  $("viewer").hidden = true;
+  $("tree-wrap").hidden = false;
+}
+function download(bytes, name, type = "application/octet-stream") {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([bytes], { type }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
+$("viewer-back").addEventListener("click", closeViewer);
+$("viewer-save").addEventListener("click", () => { if (viewing) download(viewing.bytes, viewing.path.split("/").pop()); });
+$("download-all").addEventListener("click", async () => {
+  $("download-all").disabled = true;
+  try { download(await machine.archive(), "work.tar.gz", "application/gzip"); }
+  catch (err) { console.error(err); }
+  finally { $("download-all").disabled = false; }
+});
+// Uploads: the button, or files dropped on the panel
+async function upload(fileList) {
+  for (const file of fileList) {
+    let bytes;
+    try { bytes = new Uint8Array(await file.arrayBuffer()); } catch { continue; } // a dropped folder cannot be read as a file
+    await machine.putFile("/" + file.name.replace(/[\/\\\0]/g, "_"), bytes);
+  }
+}
+$("upload").addEventListener("click", () => $("upload-input").click());
+$("upload-input").addEventListener("change", async () => { await upload($("upload-input").files); $("upload-input").value = ""; });
+const hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes("Files");
+let dragDepth = 0;
+const pane = $("files-pane");
+pane.addEventListener("dragenter", (e) => { if (hasFiles(e)) { dragDepth++; $("drop-hint").hidden = false; e.preventDefault(); } });
+pane.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+pane.addEventListener("dragleave", () => { if (dragDepth && !--dragDepth) $("drop-hint").hidden = true; });
+pane.addEventListener("drop", async (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  dragDepth = 0; $("drop-hint").hidden = true;
+  if (machine) await upload(e.dataTransfer.files);
+});
+
+// ---- Terminals: Claude Code on the left, a shell at the bottom right. Both are open from the start, under the key screen ----
+const claudeTerm = createTerminal($("term"), { fontSize: 13, scrollback: 10000 });
+const shellTerm = createTerminal($("shell"), { fontSize: 12 });
+const taps = { claude: null, shell: null };                  // for tests: receive the raw output
+let machine = null, claude = null, shell = null, restarting = false;
+
+async function launchClaude() {
+  $("ended").hidden = true;
+  claudeTerm.term.reset();
+  setPhase("starting", "Starting Claude Code");
+  $("starting").hidden = false; // until Claude Code draws something
+  let quiet = 0, announced = false;
+  claude = await machine.spawn("claude", { cols: claudeTerm.term.cols, rows: claudeTerm.term.rows }, (bytes) => {
+    $("starting").hidden = true;
+    claudeTerm.term.write(bytes);
+    taps.claude?.(bytes);
+    if (!announced) { // ready once the first screen has been drawn: output has started and then paused
+      clearTimeout(quiet);
+      quiet = setTimeout(() => { announced = true; timeline.claudeReady ??= performance.now(); setPhase("ready"); setBoot("Ready", 100, "done"); }, 350);
+    }
+  }, () => {
+    claude = null;
+    clearTimeout(quiet);
+    $("starting").hidden = true;
+    if (restarting) return;
+    setPhase("ended");
+    $("ended").hidden = false;
+    if ($("gate").hidden) $("again").focus();
+  });
+}
+async function restartClaude() {
+  restarting = true;
+  if (claude) { const gone = new Promise((r) => { const t = setInterval(() => { if (!claude) { clearInterval(t); r(); } }, 30); }); claude.kill(); await gone; }
+  restarting = false;
+  await launchClaude();
+  claudeTerm.term.focus();
+}
+async function launchShell() { // when the shell exits (exit, Ctrl-D), open a new one
+  shell = await machine.spawn("shell", { cols: shellTerm.term.cols, rows: shellTerm.term.rows }, (bytes) => { shellTerm.term.write(bytes); taps.shell?.(bytes); }, () => {
+    shell = null;
+    setTimeout(launchShell, 300);
+  });
+}
+claudeTerm.term.onData((data) => claude?.write(data));
+claudeTerm.term.onResize(({ cols, rows }) => claude?.resize(cols, rows));
+shellTerm.term.onData((data) => shell?.write(data));
+shellTerm.term.onResize(({ cols, rows }) => shell?.resize(cols, rows));
+$("again").addEventListener("click", restartClaude);
+$("restart").addEventListener("click", restartClaude);
+
+// ---- The dividers ----
+{
+  const layout = savedLayout.get();
+  const remember = (name) => (value, done) => { if (done) savedLayout.set({ ...savedLayout.get(), [name]: Math.round(value * 10) / 10 }); };
+  splitter($("split-x"), $("panes"), { axis: "x", variable: "--side", min: 16, max: 60, initial: 30, onChange: remember("side") }).set(layout.side ?? 30);
+  splitter($("split-y"), $("side"), { axis: "y", variable: "--lower", min: 15, max: 85, initial: 50, onChange: remember("lower") }).set(layout.lower ?? 50);
+}
+
+// ---- Start in the background: Linux, then Claude Code and the shell, while the user deals with the key ----
+const started = (async () => {
+  const [parts, files] = await Promise.all([unpackParts(), store.open()]);
+  timeline.unpacked = performance.now();
+  index.load(files);
+  renderTree(); renderStatusSoon();
+  setBoot("Starting Linux…", 35);
+  setPhase("starting", "Starting Linux");
+  const workerSource = INLINE ? null : $("worker-src")?.textContent;
+  machine = await startMachine(parts, { files, test: TEST, onBridge, onFiles }, workerSource);
+  timeline.machineReady = performance.now();
+  $("st-version").textContent = `Claude Code ${machine.info.claudeVersion} · Linux ${machine.info.kernelVersion}`;
+  setBoot("Starting Claude Code…", 60);
+  await Promise.all([launchClaude(), launchShell()]);
+  timeline.launched = performance.now();
+})();
+started.catch((err) => {
+  console.error(err);
+  setBoot(`Could not start: ${err?.message ?? err}`, 100, "failed");
+  setPhase("error", "Could not start");
+});
+
+// ---- The key screen ----
+const message = (text, cls = "") => { $("msg").textContent = text; $("msg").className = cls; };
+const verify = (key) => (ASSUME_KEY_OK ? Promise.resolve({ state: "ok", detail: "" }) : verifyKey(key, { api: API, online: () => navigator.onLine }));
+
+// The key is settled: save it (if the box is checked) or forget a saved one, remove the key screen and reveal the work screen.
+async function begin(key) {
+  if ($("remember").checked) savedKey.set(key); else savedKey.clear();
+  $("key").value = ""; // do not leave it in the field
+  $("key").disabled = $("go").disabled = true;
+  $("skip").hidden = true;
+  message("Starting…");
+  try {
+    await started;
+    await machine.setKey(key);
+    $("gate").hidden = true;
+    claudeTerm.refit(); shellTerm.refit();
+    claudeTerm.term.focus();
+  } catch (err) {
+    message(`Could not start: ${err?.message ?? err}`, "warn");
+  }
+}
+$("key-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const key = cleanKey($("key").value);
+  const problem = keyProblem(key);
+  if (problem === "empty") return;
+  $("skip").hidden = true;
+  if (problem) { // the browser would refuse to send it; say so instead of reporting a failed connection
+    $("key").select();
+    return message("The key contains characters that can't be used. Copy and paste it again.", "warn");
+  }
+  $("key").disabled = $("go").disabled = true;
+  message("Checking key…");
+  const { state, detail } = await verify(key);
+  if (state === "ok") return begin(key);
+  $("key").disabled = $("go").disabled = false;
+  $("key").select();
+  if (state === "invalid") return message("This key was rejected. Check it and try again.", "warn");
+  // No response: show the reason as is, and leave a way to continue without the check
+  message(`No response from api.anthropic.com (${detail}). Check your network and try again.`, "warn");
+  $("skip").hidden = false;
+});
+$("skip").addEventListener("click", () => { const key = cleanKey($("key").value); if (!keyProblem(key)) begin(key); });
+$("key-show").addEventListener("click", () => {
+  const show = $("key").type === "password";
+  $("key").type = show ? "text" : "password";
+  $("key-show").textContent = show ? "Hide" : "Show";
+  $("key-show").setAttribute("aria-pressed", String(show));
+});
+// A saved key is only put in the field; starting always takes a press of Start.
+// If the box is unchecked when Start is pressed, the saved key is discarded (in begin()).
+if (savedKey.get()) {
+  $("key").value = savedKey.get();
+  $("remember").checked = true;
+  message("Saved key loaded. Press Start.");
+  $("go").focus();
+} else $("key").focus();
+
+// ---- Status bar actions ----
+$("forget").addEventListener("click", () => { savedKey.clear(); location.reload(); }); // back to the key screen
+let armed = 0;
+$("wipe").addEventListener("click", async () => { // takes two presses, to guard against a slip
+  if (!armed) {
+    $("wipe").textContent = "Press again to delete all files";
+    $("wipe").classList.add("armed");
+    armed = setTimeout(() => { armed = 0; $("wipe").textContent = "Clear files"; $("wipe").classList.remove("armed"); }, 4000);
+    return;
+  }
+  await store.clear();
+  location.reload();
+});
+renderStatus();
+
+// ---- ?selftest=<suite>: automated checks, run by scripts/e2e.mjs ----
+if (params.get("selftest")) {
+  runSelftest(params.get("selftest"), {
+    $, params, sleep, started, begin, verify, status, timeline, bridgeLog, index, store, savedKey, taps, restartClaude,
+    terms: { claude: claudeTerm.term, shell: shellTerm.term },
+    get machine() { return machine; }, get claude() { return claude; }, get shell() { return shell; },
+    upload, openFile, closeViewer, TEST,
+  });
+}

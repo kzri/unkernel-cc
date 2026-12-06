@@ -3,52 +3,93 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>unkernel-cc</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d1117'/%3E%3Cpath d='M8 11l6 5-6 5' fill='none' stroke='%2358a6ff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M16 22h8' stroke='%23e6edf3' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 <!-- build:style (replaced with the xterm CSS and src/style.css) -->
 </head>
 <body>
+
+<!-- 1. The key screen. It covers the work screen until a key is accepted. -->
 <div id="gate">
-  <form id="key-form" autocomplete="off">
-    <h1>unkernel-cc</h1>
+  <form id="key-form" class="card" autocomplete="off" onsubmit="return false">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#161b22" stroke="#30363d"/><path d="M8 11l6 5-6 5" fill="none" stroke="#58a6ff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path d="M16 22h8" stroke="#e6edf3" stroke-width="3" stroke-linecap="round"/></svg>
+      <h1>unkernel-cc</h1>
+    </div>
+    <p class="sub">Claude Code on a Linux that runs inside this page.</p>
     <label for="key">Anthropic API key</label>
-    <input id="key" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
+    <div class="field">
+      <input id="key" type="password" placeholder="sk-ant-&hellip;" autocomplete="off" spellcheck="false" autocapitalize="off">
+      <button id="key-show" type="button" class="ghost" aria-pressed="false" aria-controls="key">Show</button>
+    </div>
     <label class="check"><input id="remember" type="checkbox" checked> Save key in this browser (unencrypted)</label>
-    <button id="go">Start</button>
-    <p id="msg" role="status"></p>
-    <button id="skip" type="button" class="secondary" hidden>Start without checking</button>
-    <p class="hint" id="boot">Starting…</p>
+    <button id="go" class="primary">Start</button>
+    <button id="skip" type="button" class="ghost" hidden>Start without checking</button>
+    <p id="msg" role="status" aria-live="polite"></p>
+    <div class="boot" aria-live="polite">
+      <div class="progress" role="progressbar" aria-label="Startup" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="boot-progress"><i id="boot-bar"></i></div>
+      <span id="boot">Unpacking&hellip;</span>
+    </div>
   </form>
 </div>
-<main id="app">
-  <section id="left">
-    <div id="term"></div>
-    <div id="ended" hidden>
-      Session ended.<button id="again">Restart</button>
-      <button id="forget" class="secondary" hidden>Forget saved key</button>
-      <button id="wipe" class="secondary">Clear work folder</button>
-    </div>
-  </section>
-  <section id="right">
-    <div class="pane">
-      <h2>Work folder <code>~/work</code><span class="grow"></span><span id="count"></span></h2>
-      <div class="body">
-        <div id="tree-wrap">
-          <p id="empty">No files yet.</p>
-          <div id="tree"></div>
-        </div>
-        <div id="viewer" hidden>
-          <div class="bar"><button id="viewer-back" class="secondary" type="button">← Back</button><b id="viewer-name"></b><button id="viewer-save" class="secondary" type="button">Download</button></div>
-          <pre id="viewer-text"></pre>
-        </div>
+
+<!-- 2. The work screen: Claude Code on the left, the work folder and a shell on the right, a status bar below. -->
+<div id="app">
+  <main id="panes">
+    <section id="claude-pane" class="pane" aria-label="Claude Code">
+      <div id="term" class="term"></div>
+      <div id="starting" class="overlay quiet" hidden><p><i class="spinner" aria-hidden="true"></i>Starting Claude Code&hellip;</p></div>
+      <div id="ended" class="overlay" hidden>
+        <div class="card small"><p>Claude Code has exited.</p><button id="again" class="primary">Restart</button></div>
       </div>
-    </div>
-    <div class="pane">
-      <h2>Shell <span class="grow"></span><code>~/work</code></h2>
-      <div class="body"><div id="shell"></div></div>
-    </div>
-  </section>
-</main>
-<pre id="out"></pre>
-<!-- build:scripts (replaced with the embedded data and the bundled src/worker.mjs and src/page.mjs) -->
+    </section>
+    <div id="split-x" class="splitter x" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" tabindex="0"></div>
+    <aside id="side">
+      <section id="files-pane" class="pane" aria-label="Work folder">
+        <header class="pane-head">
+          <span class="title">Files</span><code>~/work</code><span class="grow"></span>
+          <button id="upload" class="ghost" title="Upload files into ~/work (or drop them on this panel)">Upload</button>
+          <button id="download-all" class="ghost" title="Download ~/work as a .tar.gz">Download all</button>
+          <input id="upload-input" type="file" multiple hidden>
+        </header>
+        <div class="pane-body" id="files-body">
+          <div id="tree-wrap">
+            <p id="empty">No files yet. Files that Claude Code or the shell create appear here. Drop files on this panel to upload them.</p>
+            <div id="tree" role="tree" aria-label="Files in ~/work"></div>
+          </div>
+          <div id="viewer" hidden>
+            <div class="viewer-head">
+              <button id="viewer-back" type="button" class="ghost" aria-label="Back to the file list">&larr; Files</button>
+              <b id="viewer-name"></b><span id="viewer-size" class="muted"></span>
+              <button id="viewer-save" type="button" class="ghost">Download</button>
+            </div>
+            <pre id="viewer-text" tabindex="0"></pre>
+            <div id="viewer-image" hidden><img id="viewer-img" alt=""></div>
+          </div>
+          <div id="drop-hint" hidden>Drop to upload into ~/work</div>
+        </div>
+      </section>
+      <div id="split-y" class="splitter y" role="separator" aria-orientation="horizontal" aria-label="Resize the shell" tabindex="0"></div>
+      <section id="shell-pane" class="pane" aria-label="Shell">
+        <header class="pane-head"><span class="title">Shell</span><code>~/work</code></header>
+        <div class="pane-body"><div id="shell" class="term"></div></div>
+      </section>
+    </aside>
+  </main>
+  <footer id="status">
+    <span id="st-state" class="pill" data-state="starting"><i class="dot"></i><span id="st-state-text">Starting</span></span>
+    <span id="st-api" class="item" title="Requests forwarded to api.anthropic.com"></span>
+    <span id="st-files" class="item" title="The contents of ~/work are saved in this browser"></span>
+    <span class="grow"></span>
+    <span id="st-version" class="item muted"></span>
+    <button id="restart" class="ghost" title="Start Claude Code again (files are kept)">Restart</button>
+    <button id="wipe" class="ghost" title="Delete everything in ~/work">Clear files</button>
+    <button id="forget" class="ghost" title="Forget the saved key and return to the key screen">Sign out</button>
+  </footer>
+</div>
+
+<pre id="selftest-out" hidden></pre>
+<!-- build:scripts (replaced with the embedded data and the bundled src/worker.mjs and src/main.mjs) -->
 </body>
 </html>

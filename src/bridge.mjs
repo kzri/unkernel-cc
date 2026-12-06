@@ -73,14 +73,15 @@ export function apiBridge({ upstream = "https://api.anthropic.com", getKey = () 
     headers.set("anthropic-dangerous-direct-browser-access", "true"); // declares a direct call from a browser
 
     const started = Date.now();
+    log({ phase: "request", method, path }); // every call is reported as it goes: request, then response and done, or error
     let res;
     try {
       res = await fetchImpl(upstream + path, { method, headers, body: body?.length ? body : undefined, signal: c.signal });
     } catch (err) {
-      log({ method, path, error: String(err?.message ?? err) });
+      log({ phase: "error", method, path, error: String(err?.message ?? err), ms: Date.now() - started });
       return reply("502 Bad Gateway", `bridge: ${err?.message ?? err}`);
     }
-    log({ method, path, status: res.status, ms: Date.now() - started });
+    log({ phase: "response", method, path, status: res.status, ms: Date.now() - started }); // the response has started
     let head = `HTTP/1.1 ${res.status} ${res.statusText || REASON[res.status] || "Status"}\r\n`; // HTTP/2 responses carry no reason phrase
     for (const [name, value] of res.headers) if (!DROP_RESPONSE.includes(name)) head += `${name}: ${value}\r\n`;
     await writer.write(enc.encode(head + "connection: close\r\n\r\n"));
@@ -92,6 +93,7 @@ export function apiBridge({ upstream = "https://api.anthropic.com", getKey = () 
         await writer.write(value);
       }
     }
+    log({ phase: "done", method, path, status: res.status, ms: Date.now() - started }); // all of it has been passed on
     await writer.close();
   };
 }
@@ -115,15 +117,16 @@ export function mockApi({ deltas = 300, intervalMs = 25 } = {}) {
     const usage = { input_tokens: 10, output_tokens: 1 };
     if (!body.stream) return json({ ...base, content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", stop_sequence: null, usage });
     const n = /haiku/.test(body.model ?? "") ? 3 : deltas;
+    const id = body.messages?.length ?? 0; // the reply carries the length of the conversation, so a test can tell replies apart on screen (1, 3, 5, ...)
     const stream = new ReadableStream({
       async start(c) {
         c.enqueue(ev({ type: "message_start", message: { ...base, content: [], stop_reason: null, stop_sequence: null, usage } }));
         c.enqueue(ev({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }));
         for (let i = 0; i < n; i++) {
           await sleep(intervalMs);
-          c.enqueue(ev({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: `word${i} ${i % 12 === 11 ? "\n" : ""}` } }));
+          c.enqueue(ev({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: `r${id}w${i} ${i % 12 === 11 ? "\n" : ""}` } }));
         }
-        c.enqueue(ev({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "\nEND-OF-MOCK" } }));
+        c.enqueue(ev({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: `\nEND-OF-MOCK-${id}` } }));
         c.enqueue(ev({ type: "content_block_stop", index: 0 }));
         c.enqueue(ev({ type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: n } }));
         c.enqueue(ev({ type: "message_stop" }));

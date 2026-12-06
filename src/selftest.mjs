@@ -1,0 +1,261 @@
+// Checks that run inside the page, started with ?selftest=<suite> and driven by scripts/e2e.mjs in a headless Chrome.
+// No real key is used: suites either run against the built-in mock API (?mock=1) or send a fake key and expect a 401.
+// The result is written to #selftest-out as JSON: { suite, checks: [{ name, ok, detail }], timings, load }.
+
+// Screen text without styling. Spaces are sometimes drawn as cursor moves, so patterns should allow them to be missing.
+const plain = (s) => s.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[()][0-9A-B]/g, "");
+const INPUT_SCREEN = /auto\s*mode\s*on/; // Claude Code's status line, present once it is ready for input
+
+export async function runSelftest(suite, app) {
+  const { $, sleep } = app;
+  const checks = [], timings = {};
+  const check = (name, ok, detail = "") => { checks.push({ name, ok: !!ok, detail: String(detail) }); return !!ok; };
+  const out = { claude: "", shell: "" };
+  const decoders = { claude: new TextDecoder(), shell: new TextDecoder() };
+  for (const k of ["claude", "shell"]) app.taps[k] = (bytes) => { out[k] += plain(decoders[k].decode(bytes, { stream: true })); };
+  const until = async (which, re, ms, from = 0) => {
+    const t = performance.now();
+    while (performance.now() - t < ms) { if (re.test(out[which].slice(from))) return performance.now() - t; await sleep(20); }
+    return NaN;
+  };
+  const visible = (id) => !$(id).hidden && $(id).getClientRects().length > 0;
+  const rows = () => [...$("tree").querySelectorAll(".row")].map((r) => r.querySelector(".name").textContent + (r.classList.contains("dir") ? "/" : ""));
+  const start = async () => { $("remember").checked = false; await app.begin("selftest-fake-key"); await sleep(300); };
+  const ready = async () => { await app.started; return until("claude", INPUT_SCREEN, 120000); };
+  const shellRun = async (command, marker) => { const from = out.shell.length; app.shell.write(command + "\n"); return until("shell", marker, 20000, from); };
+
+  try {
+    if (suite === "smoke") {
+      // The key screen
+      check("the key screen is shown first", visible("gate") && visible("key"));
+      $("key").value = String.fromCharCode(0xff4b, 0xff45, 0xff59); // full-width "key": cannot go in an HTTP header
+      $("key-form").requestSubmit(); await sleep(200);
+      check("a key with unusable characters is refused before anything is sent", /can't be used/.test($("msg").textContent) && visible("gate"), $("msg").textContent);
+      $("key-show").click();
+      check("Show reveals the key field, Hide masks it again", $("key").type === "text" && $("key-show").textContent === "Hide");
+      $("key-show").click();
+      check("the key field is masked", $("key").type === "password");
+      // Startup behind the key screen
+      const toInput = await ready();
+      timings.pageOpenToInput = performance.now() - 0;
+      check("Linux boots in a Worker and Claude Code reaches its input screen", Number.isFinite(toInput), `mode ${app.machine.mode}`);
+      check("the trust prompt is not shown", !/trust\s*this\s*folder/.test(out.claude));
+      check("startup progress reports Ready", /Ready/.test($("boot").textContent), $("boot").textContent);
+      check("versions are shown in the status bar", /Claude Code \d+\.\d+\.\d+ . Linux \d+\./.test($("st-version").textContent), $("st-version").textContent);
+      // Entering the key
+      $("key").value = "  sk-ant-selftest\n"; $("remember").checked = false;
+      $("key-form").requestSubmit();
+      const t = performance.now(); while (visible("gate") && performance.now() - t < 10000) await sleep(50);
+      check("pressing Start with an accepted key reveals the work screen", !visible("gate") && visible("term") && visible("shell") && visible("status"));
+      check("nothing is saved when the box is unchecked", app.savedKey.get() === "");
+      check("the key field is emptied", $("key").value === "");
+      await sleep(600);
+      check("the status bar says Ready", $("st-state").dataset.state === "ready", $("st-state-text").textContent);
+      // A prompt goes through the bridge and the reply is shown
+      const from = out.claude.length, calls = app.bridgeLog.length;
+      app.claude.write("say pong"); await sleep(300);
+      const sent = performance.now(); app.claude.write("\r");
+      const reply = await until("claude", /END-OF-MOCK-\d+/, 60000, from);
+      timings.enterToReplyEnd = performance.now() - sent;
+      check("a prompt reaches the API through the bridge", app.bridgeLog.length > calls, app.bridgeLog.slice(calls).map((e) => `${e.method} ${e.path.split("?")[0]} ${e.status}`).join(", "));
+      check("the streamed reply is shown", Number.isFinite(reply));
+      await sleep(400);
+      check("the status bar reports the API call", /API 200 in .+ request/.test($("st-api").textContent), $("st-api").textContent);
+      // Exit and restart
+      app.claude.kill(); await sleep(1500);
+      check("when Claude Code exits, a Restart prompt is shown", visible("ended") && $("st-state").dataset.state === "ended");
+      const before = out.claude.length;
+      $("again").click();
+      check("Restart starts Claude Code again", Number.isFinite(await until("claude", INPUT_SCREEN, 60000, before)) && !visible("ended"));
+    }
+
+    else if (suite === "gate") { // the key screen once everything behind it is ready (also used for screenshots)
+      check("Claude Code is ready behind the key screen", Number.isFinite(await ready()) && visible("gate"));
+      await sleep(600);
+      check("startup progress reports Ready", /Ready/.test($("boot").textContent) && $("boot-bar").style.width === "100%", $("boot").textContent);
+      if (app.params.get("fill")) { $("key").value = "sk-ant-example-key-0123456789"; $("msg").textContent = "Saved key loaded. Press Start."; }
+    }
+
+    else if (suite === "demo") { // a populated work screen, for screenshots (add &view=<path> to open a file)
+      check("Claude Code is ready", Number.isFinite(await ready()));
+      await start();
+      await app.machine.exec("mkdir -p src tests docs && printf 'def answer():\\n    return 6 * 7\\n\\n\\nif __name__ == \"__main__\":\\n    print(answer())\\n' > src/main.py && printf 'from src.main import answer\\n\\n\\ndef test_answer():\\n    assert answer() == 42\\n' > tests/test_main.py && printf '# demo\\n\\nA small project.\\n' > README.md && printf '# Notes\\n' > docs/notes.md");
+      await shellRun("ls -la && echo listed-$((1+1))", /listed-2/);
+      await sleep(1200);
+      if (app.params.get("view")) { await app.openFile(app.params.get("view")); await sleep(300); }
+      check("the work folder is listed", rows().length >= 7, rows().join(" "));
+    }
+
+    else if (suite === "live") { // against the real API, with a fake key: a 401 proves the path
+      const v = await app.verify("invalid-selftest-key");
+      check("a fake key is rejected by the API (the page can reach it from here)", v.state === "invalid", JSON.stringify(v));
+      const realFetch = window.fetch; // simulate getting no response at all
+      window.fetch = () => Promise.reject(new TypeError("Failed to fetch"));
+      $("key").value = "invalid-selftest-key"; $("key-form").requestSubmit(); await sleep(2600);
+      window.fetch = realFetch;
+      check("no response: the reason is shown and Start without checking is offered", visible("skip") && /Failed to fetch/.test($("msg").textContent), $("msg").textContent);
+      $("key").value = "invalid-selftest-key"; $("key-form").requestSubmit(); await sleep(2000);
+      check("a rejected key keeps the key screen", visible("gate") && /rejected/.test($("msg").textContent), $("msg").textContent);
+      check("Claude Code is ready", Number.isFinite(await ready()));
+      await start();
+      const from = out.claude.length, calls = app.bridgeLog.length;
+      app.claude.write("say pong"); await sleep(300);
+      const sent = performance.now(); app.claude.write("\r");
+      while (app.bridgeLog.length === calls && performance.now() - sent < 60000) await sleep(20);
+      timings.enterToApi = app.bridgeLog.length > calls ? app.bridgeLog[calls].at - sent : NaN;
+      check("Claude Code's request reaches api.anthropic.com from a page opened from disk", app.bridgeLog[calls]?.status === 401, JSON.stringify(app.bridgeLog[calls] ?? null));
+      check("Claude Code reports the rejected key", Number.isFinite(await until("claude", /Not\s*logged\s*in|Invalid\s*API\s*key/, 30000, from)));
+      await sleep(300);
+      check("the status bar flags the failed call", $("st-api").classList.contains("warn") && /API 401/.test($("st-api").textContent), $("st-api").textContent);
+    }
+
+    else if (suite === "layout") {
+      await app.started; await start();
+      const width = (id) => $(id).getBoundingClientRect().width, height = (id) => $(id).getBoundingClientRect().height;
+      const share = () => width("side") / $("panes").getBoundingClientRect().width * 100;
+      check("the default split is 70 : 30", Math.abs(share() - 30) < 1, `${(100 - share()).toFixed(1)} : ${share().toFixed(1)}`);
+      check("the shell takes the lower half of the right column", Math.abs(height("shell-pane") / height("side") * 100 - 50) < 2);
+      const colsBefore = app.terms.claude.cols;
+      $("split-x").focus();
+      for (let i = 0; i < 5; i++) $("split-x").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+      await sleep(400);
+      check("the divider can be moved with the keyboard", Math.abs(share() - 40) < 1, share().toFixed(1));
+      check("the terminal is refitted to its new width", app.terms.claude.cols < colsBefore, `${colsBefore} -> ${app.terms.claude.cols} columns`);
+      check("the size is remembered", JSON.parse(localStorage.getItem("unkernel-cc:layout") ?? "{}").side === 40, localStorage.getItem("unkernel-cc:layout"));
+      $("split-x").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); await sleep(300);
+      check("double-click resets the divider", Math.abs(share() - 30) < 1, share().toFixed(1));
+      check("the shell runs commands in the work folder", Number.isFinite(await shellRun("pwd; echo SHELL-$((6*7))", /\/home\/user\/work[\s\S]*SHELL-42/)));
+      const before = out.shell.length; app.shell.write("exit\n"); await sleep(1500);
+      check("the shell is reopened after exit", !!app.shell && Number.isFinite(await shellRun("echo BACK-$((1+1))", /BACK-2/)), `${out.shell.length - before} bytes since exit`);
+      check("Claude Code runs alongside", Number.isFinite(await until("claude", INPUT_SCREEN, 60000)));
+      localStorage.removeItem("unkernel-cc:layout");
+    }
+
+    else if (suite === "files") {
+      await app.started; await start();
+      check("an empty work folder shows a hint", visible("empty") && rows().length === 0);
+      await shellRun("mkdir -p src docs && echo 'print(6*7)' > src/main.py && printf '# notes\\n' > docs/README.md && echo done-1", /done-1/);
+      await sleep(900);
+      check("files made in the shell appear in the list, folders first", rows().join(" ") === "docs/ README.md src/ main.py", rows().join(" "));
+      check("the status bar counts files and reports them saved", /^2 files . \d+ B . Saved$/.test($("st-files").textContent), $("st-files").textContent);
+      [...$("tree").querySelectorAll(".row")].find((r) => r.dataset.path === "/src/main.py").click(); await sleep(500);
+      check("clicking a file shows its contents", visible("viewer") && $("viewer-text").textContent === "print(6*7)\n" && $("viewer-name").textContent === "src/main.py", JSON.stringify($("viewer-text").textContent));
+      $("viewer-back").click();
+      check("Back returns to the list", !visible("viewer") && visible("tree-wrap"));
+      [...$("tree").querySelectorAll(".row")].find((r) => r.dataset.path === "/src").click(); await sleep(100);
+      check("clicking a folder collapses it", rows().join(" ") === "docs/ README.md src/", rows().join(" "));
+      // Upload: a text file and an image
+      const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
+      await app.upload([new File(["uploaded text\n"], "upload.txt"), new File([png], "dot.png")]);
+      await sleep(1500);
+      check("uploaded files appear in the list", rows().includes("upload.txt") && rows().includes("dot.png"), rows().join(" "));
+      check("uploaded files are visible to Linux", Number.isFinite(await shellRun("cat upload.txt; wc -c < dot.png", new RegExp(`uploaded text[\\s\\S]*\\b${png.length}\\b`))), out.shell.slice(-120).trim());
+      await app.openFile("/dot.png"); await sleep(300);
+      check("an image is previewed", visible("viewer-image") && $("viewer-img").naturalWidth === 1);
+      app.closeViewer();
+      // Download everything
+      const archive = await app.machine.archive();
+      const tar = new Uint8Array(await new Response(new Blob([archive]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+      const names = new TextDecoder("latin1").decode(tar);
+      check("Download all gives a .tar.gz of the work folder", archive[0] === 0x1f && archive[1] === 0x8b && ["./src/main.py", "./docs/README.md", "./upload.txt", "./dot.png"].every((n) => names.includes(n)), `${archive.length} bytes`);
+      // Changes made in Linux
+      await shellRun("rm -r docs && mv upload.txt renamed.txt && ln -s src/main.py link && echo done-2", /done-2/);
+      await sleep(900);
+      check("deleting, renaming and linking in Linux update the list", rows().join(" ") === "src/ dot.png link → renamed.txt", rows().join(" "));
+      check("what is saved matches", (await app.store.paths()).join(" ") === "/dot.png /link /renamed.txt /src /src/main.py", (await app.store.paths()).join(" "));
+      await shellRun("rm -rf src dot.png link renamed.txt && echo done-3", /done-3/); await sleep(900);
+      check("the folder is empty again", rows().length === 0 && (await app.store.paths()).length === 0);
+    }
+
+    else if (suite === "persist1") { // 1/2: write files, save the key, stop
+      await app.started;
+      check("the work folder starts empty", (await app.machine.exec("ls -A")) === "");
+      await app.machine.exec("mkdir -p sub/deep && echo hello > sub/deep/a.txt && chmod 755 sub/deep/a.txt && ln -s sub/deep/a.txt link && echo keep > b.txt && echo temp > gone.txt && rm gone.txt && mv b.txt c.txt");
+      await sleep(1200);
+      check("changes are saved as they happen", (await app.store.paths()).join(" ") === "/c.txt /link /sub /sub/deep /sub/deep/a.txt", (await app.store.paths()).join(" "));
+      $("remember").checked = true;
+      await app.begin("selftest-saved-key");
+      check("starting with the box checked saves the key", app.savedKey.get() === "selftest-saved-key" && !visible("gate"));
+    }
+
+    else if (suite === "persist2") { // 2/2: after reopening, the key is prefilled and the files are back
+      await app.started; await sleep(500);
+      check("the key screen is shown again", visible("gate"));
+      check("the saved key is prefilled, masked, with the box checked", $("key").value === "selftest-saved-key" && $("key").type === "password" && $("remember").checked, $("msg").textContent);
+      $("key-form").requestSubmit(); await sleep(1500);
+      check("pressing Start continues with the saved key", !visible("gate") && app.savedKey.get() === "selftest-saved-key");
+      const listing = (await app.machine.exec("cat sub/deep/a.txt; readlink link; cat link; stat -c %a sub/deep/a.txt; cat c.txt; ls -A | tr '\\n' ' '")).replace(/\n/g, " | ");
+      check("files, links and permissions are restored", listing === "hello | sub/deep/a.txt | hello | 755 | keep | c.txt link sub", listing);
+      check("the list shows them", rows().join(" ") === "sub/ deep/ a.txt c.txt link →", rows().join(" "));
+    }
+
+    else if (suite === "reset") { // the status bar actions that remove saved data; they reload, so the stage is kept in sessionStorage
+      await app.started; await sleep(500);
+      const stage = Number(sessionStorage.getItem("stage") ?? 0);
+      const log = JSON.parse(sessionStorage.getItem("checks") ?? "[]");
+      const keep = (name, ok, detail = "") => { log.push({ name, ok: !!ok, detail: String(detail) }); sessionStorage.setItem("checks", JSON.stringify(log)); };
+      sessionStorage.setItem("stage", String(stage + 1));
+      if (stage === 0) {
+        keep("there are saved files and a saved key to remove", (await app.store.paths()).length > 0 && app.savedKey.get() !== "");
+        $("key-form").requestSubmit(); await sleep(1500);
+        $("wipe").click(); await sleep(100);
+        keep("Clear files asks for a second press", $("wipe").classList.contains("armed") && (await app.store.paths()).length > 0, $("wipe").textContent);
+        $("wipe").click(); return; // reloads
+      }
+      if (stage === 1) {
+        keep("Clear files empties the work folder", (await app.store.paths()).length === 0 && (await app.machine.exec("ls -A")) === "");
+        keep("the key is still saved", app.savedKey.get() !== "" && $("key").value !== "");
+        $("remember").checked = false; $("key-form").requestSubmit(); await sleep(1500);
+        keep("starting with the box unchecked discards the saved key", app.savedKey.get() === "" && !visible("gate"));
+        app.savedKey.set("selftest-saved-key"); // put one back, to test Sign out
+        $("forget").click(); return; // reloads
+      }
+      keep("Sign out forgets the key and returns to an empty key screen", app.savedKey.get() === "" && visible("gate") && $("key").value === "");
+      checks.push(...log);
+      sessionStorage.clear();
+    }
+
+    else if (suite === "perf") { // measurements, not checks
+      const toInput = await ready();
+      check("Claude Code reaches its input screen", Number.isFinite(toInput));
+      timings.pageOpenToInput = performance.now();
+      await start(); await sleep(2500);
+      const echo = [];
+      for (const ch of "qwxyz") { const from = out.claude.length; const t = performance.now(); app.claude.write(ch); const d = await until("claude", new RegExp(ch), 5000, from); if (Number.isFinite(d)) echo.push(performance.now() - t); await sleep(400); }
+      echo.sort((a, b) => a - b); timings.keyEcho = echo[echo.length >> 1];
+      let lastReply = 0;
+      for (const round of [1, 2]) {
+        const from = out.claude.length, calls = app.bridgeLog.length;
+        app.claude.write(round === 1 ? " say pong" : "say pong again"); await sleep(300);
+        const sent = performance.now(); app.claude.write("\r");
+        while (app.bridgeLog.length === calls && performance.now() - sent < 60000) await sleep(20);
+        timings[`enterToApi${round}`] = app.bridgeLog.length > calls ? app.bridgeLog[calls].at - sent : NaN;
+        if (app.TEST.mock) { // the mock numbers each reply with the length of the conversation; wait for one newer than the last round's
+          const newer = async (re, ms) => {
+            while (performance.now() - sent < ms) {
+              const ids = [...out.claude.slice(from).matchAll(re)].map((x) => Number(x[1])).filter((id) => id > lastReply);
+              if (ids.length) return { at: performance.now() - sent, id: Math.max(...ids) };
+              await sleep(20);
+            }
+            return { at: NaN, id: lastReply };
+          };
+          timings[`enterToFirstText${round}`] = (await newer(/r(\d+)w0/g, 60000)).at;
+          const end = await newer(/END-OF-MOCK-(\d+)/g, 120000);
+          timings[`enterToReplyEnd${round}`] = end.at; lastReply = end.id;
+        } else await until("claude", /Not\s*logged\s*in|Invalid\s*API\s*key/, 30000, from);
+        await sleep(1500);
+      }
+      timings.diskInflatedMB = (await app.machine.stats()).disk.bytesInflated / 1048576;
+    }
+
+    else check(`unknown suite "${suite}"`, false);
+  } catch (err) {
+    check("the suite ran to the end", false, err?.stack ?? err);
+  }
+
+  const nav = performance.getEntriesByType("navigation")[0];
+  const load = { ...Object.fromEntries(performance.getEntriesByType("paint").map((e) => [e.name, e.startTime])), domInteractive: nav?.domInteractive, ...app.timeline };
+  const round = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === "number" ? Math.round(v) : v]));
+  $("selftest-out").textContent = JSON.stringify({ suite, mode: app.machine?.mode, checks, timings: round(timings), load: round(load) });
+  document.title = "DONE";
+}

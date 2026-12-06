@@ -1,10 +1,10 @@
 // Writes dist/unkernel-cc.html: a self-contained HTML with Linux and Claude Code embedded.
-//  npm run build          (run npm run disk first, to make build/disk.kwsparse.gz)
+//  npm run build          (run npm run disk first, to make build/disk.bin)
 //
 // Two markers in src/index.html are replaced:
 //  <!-- build:style -->    the xterm CSS + src/style.css
-//  <!-- build:scripts -->  the embedded data (kernel, Alpine, the Claude Code disk; gzip + base64) and
-//                          src/worker.mjs and src/page.mjs, each bundled into one script
+//  <!-- build:scripts -->  the embedded data as base64 (kernel and Alpine gzipped; the Claude Code disk is packed already) and
+//                          src/worker.mjs and src/main.mjs, each bundled into one script
 import { gzipSync } from "node:zlib";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -12,18 +12,17 @@ import { build } from "esbuild";
 import { fetchDistro } from "unkernel/node";
 
 const root = (p) => fileURLToPath(new URL(`../${p}`, import.meta.url));
-const DISK = root("build/disk.kwsparse.gz");
+const DISK = root("build/disk.bin");
 const OUT = root("dist/unkernel-cc.html");
-if (!existsSync(DISK)) throw new Error("build/disk.kwsparse.gz is missing. Run npm run disk first.");
+if (!existsSync(DISK)) throw new Error("build/disk.bin is missing. Run npm run disk first.");
 
 // ---- Bundle the programs ----
 const common = {
   bundle: true, platform: "browser", target: "es2022", minify: true, write: false, logLevel: "warning",
-  alias: { "unkernel/web": root("node_modules/unkernel/dist/web.mjs") },
 };
 const bundle = async (entry, extra = {}) =>
   (await build({ ...common, entryPoints: [root(entry)], format: "esm", ...extra })).outputFiles[0].text.replaceAll("</script", "<\\/script");
-const pageJs = await bundle("src/page.mjs");
+const pageJs = await bundle("src/main.mjs");
 // For the Worker. It is started from a blob: URL, so the URLs the SDK builds relative to its own location cannot be made.
 // They are for features not used here (a kernel in a separate file, GL), so a placeholder that parses is enough.
 // The format is classic (iife): a page opened from file:// cannot start a module Worker from a blob: URL.
@@ -52,7 +51,7 @@ const embed = async (id, bytes) => {
 await put(`${head}<style>\n${css}</style>\n${body}`);
 await embed("kernel", gzipSync(readFileSync(root("node_modules/unkernel/dist/unkernel.wasm")), { level: 9 }));
 await embed("distro", gzipSync(readFileSync(await fetchDistro("alpine")), { level: 9 })); // the Alpine image distributed by unkernel (downloaded on first use)
-await embed("disk", readFileSync(DISK)); // already gzipped
+await embed("disk", readFileSync(DISK)); // packed in chunks already (src/lazy-disk.mjs)
 await put(`<script type="text/plain" id="worker-src">${workerJs}</script>\n`);
 await put(`<script type="module">${pageJs}</script>\n${tail}`);
 await new Promise((done) => w.end(done));

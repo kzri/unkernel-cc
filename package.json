@@ -11,9 +11,8 @@
   "scripts": {
     "disk": "node --experimental-wasm-jspi scripts/mkdisk.mjs",
     "build": "node scripts/build.mjs",
-    "test": "node scripts/selftest.mjs selftest=1",
-    "test:layout": "node scripts/selftest.mjs \"selftest=layout&assumeKeyOk=1\"",
-    "test:perf": "node scripts/selftest.mjs selftest=perf"
+    "test": "node --experimental-wasm-jspi --test test/*.test.mjs",
+    "test:e2e": "node scripts/e2e.mjs"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",
