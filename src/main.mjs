@@ -202,15 +202,18 @@ async function launchClaude() {
   claudeTerm.term.reset();
   setPhase("starting", "Starting Claude Code");
   $("starting").hidden = false; // until Claude Code draws something
-  let quiet = 0, announced = false;
+  let quiet = 0, announced = false, drawn = 0;
   claude = await machine.spawn("claude", { cols: claudeTerm.term.cols, rows: claudeTerm.term.rows }, (bytes) => {
-    $("starting").hidden = true;
+    drawn += bytes.length;
     claudeTerm.term.write(bytes);
     taps.claude?.(bytes);
     const now = performance.now();
     if (now - activity.windowStart > 2000) { activity.windowStart = now; activity.windowBytes = 0; }
     if ((activity.windowBytes += bytes.length) > 256) activity.busyAt = now;
-    if (!announced) { // ready once the first screen has been drawn: output has started and then paused
+    // Ready once the first screen has been drawn: a screenful of output, then a pause. (Claude Code first sends a few
+    // bytes to ask the terminal what it supports, and draws about 2 s later; that alone does not count.)
+    if (!announced && drawn >= 400) {
+      $("starting").hidden = true;
       clearTimeout(quiet);
       quiet = setTimeout(() => { announced = true; timeline.claudeReady ??= performance.now(); setPhase("ready"); setBoot("Ready", 100, "done"); }, 350);
     }

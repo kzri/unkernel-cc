@@ -44,7 +44,8 @@ export async function runSelftest(suite, app) {
       timings.pageOpenToInput = performance.now() - 0;
       check("Linux boots in a Worker and Claude Code reaches its input screen", Number.isFinite(toInput), `mode ${app.machine.mode}`);
       check("the trust prompt is not shown", !/trust\s*this\s*folder/.test(out.claude));
-      check("startup progress reports Ready", /Ready/.test($("boot").textContent), $("boot").textContent);
+      for (const t = performance.now(); performance.now() - t < 3000 && !/Ready/.test($("boot").textContent);) await sleep(50);
+      check("startup progress reports Ready once the input screen is drawn", /Ready/.test($("boot").textContent), $("boot").textContent);
       check("versions are shown in the status bar", /Claude Code \d+\.\d+\.\d+ . Linux \d+\./.test($("st-version").textContent), $("st-version").textContent);
       // Entering the key
       $("key").value = "  sk-ant-selftest\n"; $("remember").checked = false;
