@@ -119,6 +119,7 @@ body.resizing-x .term, body.resizing-y .term { pointer-events: none; }
 .pill[data-state="ready"] .dot { background: var(--ok); }
 .pill[data-state="working"] .dot { background: var(--accent); animation: pulse 1s ease-in-out infinite; }
 .pill[data-state="starting"] .dot { background: var(--warn); animation: pulse 1s ease-in-out infinite; }
+.pill[data-state="paused"] .dot { background: var(--muted); }
 .pill[data-state="ended"] .dot, .pill[data-state="error"] .dot { background: var(--danger); }
 @keyframes pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .pill .dot, .spinner { animation: none !important; } .progress i { transition: none; } }

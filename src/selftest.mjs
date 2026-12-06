@@ -215,6 +215,28 @@ export async function runSelftest(suite, app) {
       sessionStorage.clear();
     }
 
+    else if (suite === "pause") { // pausing Claude Code while the tab is hidden (run with ?pauseAfter=600)
+      check("Claude Code is ready", Number.isFinite(await ready()));
+      await start(); await sleep(1500);
+      const hide = (hidden) => { Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden }); document.dispatchEvent(new Event("visibilitychange")); };
+      const echoes = async (ch) => { const from = out.claude.length; app.claude.write(ch); return Number.isFinite(await until("claude", new RegExp(ch), 2500, from)); };
+      check("a key is echoed while visible", await echoes("q"));
+      app.claude.write("\x7f"); await sleep(16000); // idle long enough to count as idle
+      hide(true); await sleep(2500);
+      check("hidden and idle: Claude Code is paused", app.status.paused && $("st-state").dataset.state === "paused", $("st-state-text").textContent);
+      check("paused: keys are not processed", !(await echoes("w")));
+      hide(false); await sleep(300);
+      check("visible again: it resumes and catches up", !app.status.paused && Number.isFinite(await until("claude", /w/, 5000, out.claude.length - 200)) && $("st-state").dataset.state === "ready");
+      app.claude.write("\x7f"); await sleep(300);
+      // Not while working: a request in flight keeps it running
+      const from = out.claude.length;
+      app.claude.write("say pong"); await sleep(300); app.claude.write("\r"); await sleep(2500);
+      hide(true); await sleep(3000);
+      check("hidden while a reply is streaming: not paused", !app.status.paused);
+      check("the reply completes in the background", Number.isFinite(await until("claude", /END-OF-MOCK-\d+/, 60000, from)));
+      hide(false);
+    }
+
     else if (suite === "perf") { // measurements, not checks
       const toInput = await ready();
       check("Claude Code reaches its input screen", Number.isFinite(toInput));

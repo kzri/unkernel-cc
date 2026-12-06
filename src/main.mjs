@@ -27,10 +27,11 @@ const TEST = {
 };
 const INLINE = params.get("mode") === "inline";            // run Linux on the page thread instead of a Worker
 const ASSUME_KEY_OK = params.get("assumeKeyOk") === "1";   // for tests: accept the key without asking the API
+const PAUSE_AFTER = params.has("pauseAfter") ? Number(params.get("pauseAfter")) : 20000; // ms hidden before pausing; 0 = never
 const timeline = { scriptStart: performance.now() };       // ms since navigation start, for measurements
 
 // ---- Status bar and startup progress ----
-const status = { phase: "starting", detail: "Unpacking", inflight: 0, requests: 0, last: null, save: "saved" };
+const status = { phase: "starting", detail: "Unpacking", inflight: 0, requests: 0, last: null, save: "saved", paused: false };
 const index = new FileIndex();
 let statusFrame = 0;
 const renderStatusSoon = () => { statusFrame ||= requestAnimationFrame(renderStatus); };
@@ -39,6 +40,7 @@ function renderStatus() {
   const [state, text] = status.phase === "error" ? ["error", status.detail]
     : status.phase === "ended" ? ["ended", "Claude Code exited"]
     : status.phase !== "ready" ? ["starting", status.detail]
+    : status.paused ? ["paused", "Paused while hidden"]
     : status.inflight ? ["working", "Waiting for the API"] : ["ready", "Ready"];
   $("st-state").dataset.state = state;
   $("st-state-text").textContent = text;
@@ -192,6 +194,7 @@ pane.addEventListener("drop", async (e) => {
 const claudeTerm = createTerminal($("term"), { fontSize: 13, scrollback: 10000 });
 const shellTerm = createTerminal($("shell"), { fontSize: 12 });
 const taps = { claude: null, shell: null };                  // for tests: receive the raw output
+const activity = { windowStart: 0, windowBytes: 0, busyAt: 0 }; // when Claude Code last printed more than a trickle
 let machine = null, claude = null, shell = null, restarting = false;
 
 async function launchClaude() {
@@ -204,12 +207,15 @@ async function launchClaude() {
     $("starting").hidden = true;
     claudeTerm.term.write(bytes);
     taps.claude?.(bytes);
+    const now = performance.now();
+    if (now - activity.windowStart > 2000) { activity.windowStart = now; activity.windowBytes = 0; }
+    if ((activity.windowBytes += bytes.length) > 256) activity.busyAt = now;
     if (!announced) { // ready once the first screen has been drawn: output has started and then paused
       clearTimeout(quiet);
       quiet = setTimeout(() => { announced = true; timeline.claudeReady ??= performance.now(); setPhase("ready"); setBoot("Ready", 100, "done"); }, 350);
     }
   }, () => {
-    claude = null;
+    claude = null; status.paused = false;
     clearTimeout(quiet);
     $("starting").hidden = true;
     if (restarting) return;
@@ -220,7 +226,7 @@ async function launchClaude() {
 }
 async function restartClaude() {
   restarting = true;
-  if (claude) { const gone = new Promise((r) => { const t = setInterval(() => { if (!claude) { clearInterval(t); r(); } }, 30); }); claude.kill(); await gone; }
+  if (claude) { const gone = new Promise((r) => { const t = setInterval(() => { if (!claude) { clearInterval(t); r(); } }, 30); }); claude.kill("CONT"); claude.kill(); await gone; }
   restarting = false;
   await launchClaude();
   claudeTerm.term.focus();
@@ -237,6 +243,23 @@ shellTerm.term.onData((data) => shell?.write(data));
 shellTerm.term.onResize(({ cols, rows }) => shell?.resize(cols, rows));
 $("again").addEventListener("click", restartClaude);
 $("restart").addEventListener("click", restartClaude);
+
+// While this tab is hidden and Claude Code is idle, pause it. Idle at its prompt it still uses about 12% of a core
+// (measured); stopped it uses none. Nothing is paused while a request is in flight or output is still coming.
+let pauseTimer = 0;
+function pauseIfIdle() {
+  pauseTimer = 0;
+  if (!document.hidden || !claude || status.paused || status.phase !== "ready") return;
+  if (status.inflight || performance.now() - activity.busyAt < 15000) { pauseTimer = setTimeout(pauseIfIdle, 5000); return; }
+  claude.kill("STOP");
+  status.paused = true;
+  renderStatusSoon();
+}
+document.addEventListener("visibilitychange", () => {
+  clearTimeout(pauseTimer); pauseTimer = 0;
+  if (document.hidden) { if (PAUSE_AFTER > 0) pauseTimer = setTimeout(pauseIfIdle, PAUSE_AFTER); }
+  else if (status.paused) { claude?.kill("CONT"); status.paused = false; renderStatusSoon(); }
+});
 
 // ---- The dividers ----
 {

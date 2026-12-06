@@ -24,13 +24,14 @@ const SUITES = {
   layout: [`selftest=layout&${offline}`],
   files: [`selftest=files&${offline}`],
   persist: [`selftest=persist1&${offline}`, `selftest=persist2&${offline}`, `selftest=reset&${offline}`],
+  pause: [`selftest=pause&${offline}&pauseAfter=600`],
   inline: [`selftest=smoke&${offline}&mode=inline`], // the fallback without a Worker
   gate: [`selftest=gate&${offline}&fill=1`],
   demo: [`selftest=demo&${offline}${process.env.VIEW ? `&view=${encodeURIComponent(process.env.VIEW)}` : ""}`],
   live: ["selftest=live"],
   perf: [`selftest=perf&${offline}`],
 };
-const DEFAULT = ["smoke", "layout", "files", "persist", "inline"];
+const DEFAULT = ["smoke", "layout", "files", "persist", "pause", "inline"];
 
 // Open the page with `query` in a fresh browser on `profile`, wait for its self-test and return the result.
 async function load(query, profile, shot) {
