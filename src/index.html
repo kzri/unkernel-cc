@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>unkernel-cc</title>
+<!-- build:style (replaced with the xterm CSS and src/style.css) -->
+</head>
+<body>
+<div id="gate">
+  <form id="key-form" autocomplete="off">
+    <h1>unkernel-cc</h1>
+    <label for="key">Anthropic API key</label>
+    <input id="key" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
+    <label class="check"><input id="remember" type="checkbox" checked> Save key in this browser (unencrypted)</label>
+    <button id="go">Start</button>
+    <p id="msg" role="status"></p>
+    <button id="skip" type="button" class="secondary" hidden>Start without checking</button>
+    <p class="hint" id="boot">Starting…</p>
+  </form>
+</div>
+<main id="app">
+  <section id="left">
+    <div id="term"></div>
+    <div id="ended" hidden>
+      Session ended.<button id="again">Restart</button>
+      <button id="forget" class="secondary" hidden>Forget saved key</button>
+      <button id="wipe" class="secondary">Clear work folder</button>
+    </div>
+  </section>
+  <section id="right">
+    <div class="pane">
+      <h2>Work folder <code>~/work</code><span class="grow"></span><span id="count"></span></h2>
+      <div class="body">
+        <div id="tree-wrap">
+          <p id="empty">No files yet.</p>
+          <div id="tree"></div>
+        </div>
+        <div id="viewer" hidden>
+          <div class="bar"><button id="viewer-back" class="secondary" type="button">← Back</button><b id="viewer-name"></b><button id="viewer-save" class="secondary" type="button">Download</button></div>
+          <pre id="viewer-text"></pre>
+        </div>
+      </div>
+    </div>
+    <div class="pane">
+      <h2>Shell <span class="grow"></span><code>~/work</code></h2>
+      <div class="body"><div id="shell"></div></div>
+    </div>
+  </section>
+</main>
+<pre id="out"></pre>
+<!-- build:scripts (replaced with the embedded data and the bundled src/worker.mjs and src/page.mjs) -->
+</body>
+</html>

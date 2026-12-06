@@ -1,0 +1,135 @@
+// Forwards the HTTP requests of a program inside the guest to fetch() on the host (the page).
+// A guest without a network can then use any API the page can reach.
+//
+//  host:   createKernel({ commands: { "api-bridge": apiBridge({ getKey }) } })
+//  guest:  nc -lk -s 127.0.0.1 -p 8080 -e /run/kw/bin/api-bridge      (the host function is called once per connection)
+//            ANTHROPIC_BASE_URL=http://127.0.0.1:8080 claude ...
+//
+// The API key is added on the host. The guest only needs a placeholder; the real key never enters it.
+const DROP_REQUEST = ["host", "connection", "content-length", "transfer-encoding", "accept-encoding", "keep-alive", "expect", "user-agent", "origin", "referer"];
+const REASON = { 200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 413: "Payload Too Large", 429: "Too Many Requests", 500: "Internal Server Error", 529: "Overloaded" };
+const DROP_RESPONSE = ["content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive"];
+
+export function apiBridge({ upstream = "https://api.anthropic.com", getKey = () => "", log = () => {}, fetchImpl = (...a) => fetch(...a) } = {}) {
+  return async (c) => {
+    const reader = c.stdin.getReader();
+    const writer = c.stdout.getWriter();
+    const enc = new TextEncoder();
+    let buf = new Uint8Array(0);
+    const more = async () => {
+      const { done, value } = await reader.read();
+      if (done) return false;
+      const next = new Uint8Array(buf.length + value.length);
+      next.set(buf); next.set(value, buf.length);
+      buf = next;
+      return true;
+    };
+    const take = async (n) => { // take the first n bytes (reading more if needed)
+      while (buf.length < n) if (!(await more())) break;
+      const part = buf.subarray(0, n);
+      buf = buf.subarray(part.length);
+      return part;
+    };
+    const line = async () => { // one line, up to CRLF
+      for (;;) {
+        const i = buf.indexOf(10);
+        if (i >= 0) return new TextDecoder().decode(await take(i + 1)).replace(/\r?\n$/, "");
+        if (!(await more())) return null;
+      }
+    };
+    const reply = async (status, text) => {
+      await writer.write(enc.encode(`HTTP/1.1 ${status}\r\ncontent-type: text/plain; charset=utf-8\r\nconnection: close\r\n\r\n${text}\n`));
+      await writer.close();
+    };
+
+    const requestLine = await line();
+    if (!requestLine) return; // closed without sending anything
+    const [method, path] = requestLine.split(" ");
+    const headers = new Headers();
+    for (let l; (l = await line()); ) {
+      const i = l.indexOf(":");
+      if (i > 0) headers.append(l.slice(0, i).trim(), l.slice(i + 1).trim());
+    }
+    let body;
+    if (headers.has("content-length")) body = await take(Number(headers.get("content-length")));
+    else if (/chunked/i.test(headers.get("transfer-encoding") ?? "")) {
+      const parts = [];
+      for (;;) {
+        const size = parseInt((await line()) ?? "0", 16);
+        if (!size) break;
+        parts.push((await take(size)).slice());
+        await line();
+      }
+      body = new Uint8Array(await new Blob(parts).arrayBuffer());
+    }
+
+    // Replace the credentials with the host's API key; drop the placeholder the guest sent.
+    const key = getKey();
+    if (key) {
+      headers.delete("authorization");
+      headers.set("x-api-key", key);
+    }
+    for (const name of DROP_REQUEST) headers.delete(name);
+    headers.set("anthropic-dangerous-direct-browser-access", "true"); // declares a direct call from a browser
+
+    const started = Date.now();
+    let res;
+    try {
+      res = await fetchImpl(upstream + path, { method, headers, body: body?.length ? body : undefined, signal: c.signal });
+    } catch (err) {
+      log({ method, path, error: String(err?.message ?? err) });
+      return reply("502 Bad Gateway", `bridge: ${err?.message ?? err}`);
+    }
+    log({ method, path, status: res.status, ms: Date.now() - started });
+    let head = `HTTP/1.1 ${res.status} ${res.statusText || REASON[res.status] || "Status"}\r\n`; // HTTP/2 responses carry no reason phrase
+    for (const [name, value] of res.headers) if (!DROP_RESPONSE.includes(name)) head += `${name}: ${value}\r\n`;
+    await writer.write(enc.encode(head + "connection: close\r\n\r\n"));
+    if (res.body) { // pass on what arrives as it arrives (streaming responses go straight through)
+      const from = res.body.getReader();
+      for (;;) {
+        const { done, value } = await from.read();
+        if (done) break;
+        await writer.write(value);
+      }
+    }
+    await writer.close();
+  };
+}
+
+// The command that starts listening in the guest (BusyBox nc, part of the base Alpine image)
+export const BRIDGE_LISTEN = ["nc", ["-lk", "-s", "127.0.0.1", "-p", "8080", "-e", "/run/kw/bin/api-bridge"]];
+export const BRIDGE_URL = "http://127.0.0.1:8080";
+
+// A mock API for measurements: returns a streaming response of the real shape at a fixed pace (no key, no network).
+// The main model gets a long response (deltas chunks, intervalMs apart); helper calls (haiku) get a short one.
+export function mockApi({ deltas = 300, intervalMs = 25 } = {}) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const enc = new TextEncoder();
+  const ev = (o) => enc.encode(`event: ${o.type}\ndata: ${JSON.stringify(o)}\n\n`);
+  const json = (o) => new Response(JSON.stringify(o), { status: 200, headers: { "content-type": "application/json" } });
+  return async (url, init) => {
+    let body = {};
+    try { body = JSON.parse(new TextDecoder().decode(init.body)); } catch { /* no body */ }
+    if (new URL(url).pathname.endsWith("/count_tokens")) return json({ input_tokens: 10 });
+    const base = { id: "msg_mock", type: "message", role: "assistant", model: body.model ?? "mock" };
+    const usage = { input_tokens: 10, output_tokens: 1 };
+    if (!body.stream) return json({ ...base, content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", stop_sequence: null, usage });
+    const n = /haiku/.test(body.model ?? "") ? 3 : deltas;
+    const stream = new ReadableStream({
+      async start(c) {
+        c.enqueue(ev({ type: "message_start", message: { ...base, content: [], stop_reason: null, stop_sequence: null, usage } }));
+        c.enqueue(ev({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }));
+        for (let i = 0; i < n; i++) {
+          await sleep(intervalMs);
+          c.enqueue(ev({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: `word${i} ${i % 12 === 11 ? "\n" : ""}` } }));
+        }
+        c.enqueue(ev({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "\nEND-OF-MOCK" } }));
+        c.enqueue(ev({ type: "content_block_stop", index: 0 }));
+        c.enqueue(ev({ type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: n } }));
+        c.enqueue(ev({ type: "message_stop" }));
+        c.close();
+      },
+    });
+    return new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } });
+  };
+}

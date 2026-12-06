@@ -1,0 +1,5 @@
+node_modules/
+# Build output. It contains the Claude Code binary, the Linux kernel and Alpine, so it is not committed.
+build/
+dist/
+.DS_Store

@@ -1,0 +1,59 @@
+// Writes dist/unkernel-cc.html: a self-contained HTML with Linux and Claude Code embedded.
+//  npm run build          (run npm run disk first, to make build/disk.kwsparse.gz)
+//
+// Two markers in src/index.html are replaced:
+//  <!-- build:style -->    the xterm CSS + src/style.css
+//  <!-- build:scripts -->  the embedded data (kernel, Alpine, the Claude Code disk; gzip + base64) and
+//                          src/worker.mjs and src/page.mjs, each bundled into one script
+import { gzipSync } from "node:zlib";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { fetchDistro } from "unkernel/node";
+
+const root = (p) => fileURLToPath(new URL(`../${p}`, import.meta.url));
+const DISK = root("build/disk.kwsparse.gz");
+const OUT = root("dist/unkernel-cc.html");
+if (!existsSync(DISK)) throw new Error("build/disk.kwsparse.gz is missing. Run npm run disk first.");
+
+// ---- Bundle the programs ----
+const common = {
+  bundle: true, platform: "browser", target: "es2022", minify: true, write: false, logLevel: "warning",
+  alias: { "unkernel/web": root("node_modules/unkernel/dist/web.mjs") },
+};
+const bundle = async (entry, extra = {}) =>
+  (await build({ ...common, entryPoints: [root(entry)], format: "esm", ...extra })).outputFiles[0].text.replaceAll("</script", "<\\/script");
+const pageJs = await bundle("src/page.mjs");
+// For the Worker. It is started from a blob: URL, so the URLs the SDK builds relative to its own location cannot be made.
+// They are for features not used here (a kernel in a separate file, GL), so a placeholder that parses is enough.
+// The format is classic (iife): a page opened from file:// cannot start a module Worker from a blob: URL.
+const workerJs = await bundle("src/worker.mjs", { format: "iife", define: { "import.meta.url": JSON.stringify("https://unkernel.invalid/") } });
+
+// ---- Split the template at the markers ----
+const template = readFileSync(root("src/index.html"), "utf8");
+const cut = (text, mark) => {
+  const m = new RegExp(`<!-- build:${mark}\\b[^>]*-->\\n?`).exec(text);
+  if (!m) throw new Error(`src/index.html has no <!-- build:${mark} --> marker`);
+  return [text.slice(0, m.index), text.slice(m.index + m[0].length)];
+};
+const [head, afterStyle] = cut(template, "style");
+const [body, tail] = cut(afterStyle, "scripts");
+const css = readFileSync(root("node_modules/@xterm/xterm/css/xterm.css"), "utf8") + "\n" + readFileSync(root("src/style.css"), "utf8");
+
+// ---- Write it out (in pieces; the embedded data is large) ----
+mkdirSync(root("dist"), { recursive: true });
+const w = createWriteStream(OUT);
+const put = (s) => new Promise((done) => w.write(s, done));
+const embed = async (id, bytes) => {
+  await put(`<script type="application/octet-stream" id="${id}">`);
+  await put(bytes.toString("base64"));
+  await put(`</script>\n`);
+};
+await put(`${head}<style>\n${css}</style>\n${body}`);
+await embed("kernel", gzipSync(readFileSync(root("node_modules/unkernel/dist/unkernel.wasm")), { level: 9 }));
+await embed("distro", gzipSync(readFileSync(await fetchDistro("alpine")), { level: 9 })); // the Alpine image distributed by unkernel (downloaded on first use)
+await embed("disk", readFileSync(DISK)); // already gzipped
+await put(`<script type="text/plain" id="worker-src">${workerJs}</script>\n`);
+await put(`<script type="module">${pageJs}</script>\n${tail}`);
+await new Promise((done) => w.end(done));
+console.log(`dist/unkernel-cc.html: ${(statSync(OUT).size / 1e6).toFixed(1)} MB`);
