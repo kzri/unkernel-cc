@@ -12,7 +12,11 @@
     "disk": "node --experimental-wasm-jspi scripts/mkdisk.mjs",
     "build": "node scripts/build.mjs",
     "test": "node --experimental-wasm-jspi --test test/*.test.mjs",
-    "test:e2e": "node scripts/e2e.mjs"
+    "test:e2e": "node scripts/e2e.mjs",
+    "bench": "node --experimental-wasm-jspi bench/session.mjs",
+    "bench:startup": "node --experimental-wasm-jspi bench/startup.mjs",
+    "bench:idle": "node --experimental-wasm-jspi bench/idle.mjs",
+    "bench:page": "MEMORY=1 node scripts/e2e.mjs perf"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",
