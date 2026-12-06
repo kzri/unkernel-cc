@@ -86,6 +86,8 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
     ANTHROPIC_BASE_URL: BRIDGE_URL,          // point the API at the bridge
     ANTHROPIC_AUTH_TOKEN: "set-in-the-page", // a placeholder; the bridge puts in the real key
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1",
+    // Claude Code runs commands in bash or zsh only; Alpine's own shell is BusyBox sh. scripts/mkdisk.mjs installs bash.
+    SHELL: "/bin/bash",
     // Turn off the JIT of Claude Code's JavaScript engine. The CPU is emulated here, so a JIT that rewrites machine code
     // while running causes more retranslation and ends up slower. Measured 2026-12-06 with the JIT on: the input screen
     // came 0.7 s later, a key echoed in 123 ms instead of 90, and the second request started after 1.1 s instead of 0.5.

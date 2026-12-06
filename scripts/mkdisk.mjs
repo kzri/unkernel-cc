@@ -2,6 +2,7 @@
 // Alpine is booted on unkernel in Node, and the image's own installer fetches Claude Code from the official download site.
 //   npm run disk                              installs the default version (the one this was tested with)
 //   CLAUDE_VERSION=2.1.340 npm run disk       installs another version
+//   PACKAGES="bash git python3" npm run disk  chooses the Alpine packages to add (bash is required, see below)
 import { closeSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -9,6 +10,10 @@ import { bundledBoot, createImageFromKwsparse, createKernel, directBackend, fetc
 import { buildImage } from "../src/lazy-disk.mjs";
 
 const VERSION = process.env.CLAUDE_VERSION || "2.1.337"; // the tested version. Skipping the first-run screens and the trust prompt may stop working with other versions
+// Alpine packages to add. Claude Code's Bash tool needs bash (or zsh): with only BusyBox's sh it refuses to run any
+// command ("No suitable shell found"). git is what a coding agent reaches for most often after that.
+const PACKAGES = (process.env.PACKAGES ?? "bash git").split(/\s+/).filter(Boolean);
+if (!PACKAGES.includes("bash")) PACKAGES.unshift("bash");
 const root = (p) => fileURLToPath(new URL(`../${p}`, import.meta.url));
 mkdirSync(root("build"), { recursive: true });
 const raw = root("build/disk.img"); // the working disk image (a 4 GiB sparse file, removed at the end)
@@ -25,6 +30,7 @@ const sh = async (script, user) => {
   if (r.exitCode !== 0) throw new Error(`failed (${r.exitCode}): ${script}`);
 };
 await sh(`claude --version && claude --version | grep -F '${VERSION}'`, "user"); // install it, then check the version
+await sh(`apk add --no-cache ${PACKAGES.join(" ")} >/dev/null && bash --version | head -1`, "root");
 await sh("apk del zstd >/dev/null 2>&1; rm -rf /var/cache/apk/*; du -sh /home/user/.local", "root"); // zstd was only needed for the install
 await vm.sync();
 vm.write("poweroff\n");
@@ -40,9 +46,9 @@ for (let off = 0; off < size; off += STEP) {
 closeSync(fd);
 rmSync(raw);
 const image = await buildImage({
-  size, blockSize: BLOCK, blocks, meta: { claudeVersion: VERSION },
+  size, blockSize: BLOCK, blocks, meta: { claudeVersion: VERSION, packages: PACKAGES },
   deflate: async (bytes) => new Uint8Array(gzipSync(bytes, { level: 9 })),
 });
 writeFileSync(out, image);
-console.log(`build/disk.bin: Claude Code ${VERSION}, ${(blocks.length * BLOCK / 1e6).toFixed(1)} MB of content packed into ${(image.length / 1e6).toFixed(1)} MB`);
+console.log(`build/disk.bin: Claude Code ${VERSION} + ${PACKAGES.join(", ")}, ${(blocks.length * BLOCK / 1e6).toFixed(1)} MB of content packed into ${(image.length / 1e6).toFixed(1)} MB`);
 process.exit(0);

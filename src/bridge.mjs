@@ -118,9 +118,22 @@ export function mockApi({ deltas = 300, intervalMs = 25 } = {}) {
     if (!body.stream) return json({ ...base, content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", stop_sequence: null, usage });
     const n = /haiku/.test(body.model ?? "") ? 3 : deltas;
     const id = body.messages?.length ?? 0; // the reply carries the length of the conversation, so a test can tell replies apart on screen (1, 3, 5, ...)
+    // A prompt of the form "mock-tool: <command>" is answered with a request to run that command in the Bash tool,
+    // so that tests can exercise the tool loop. The follow-up request (carrying the tool's result) gets a text reply.
+    const last = body.messages?.findLast((m) => m.role === "user");
+    const lastText = typeof last?.content === "string" ? last.content : (last?.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("\n");
+    const command = body.tools?.some((t) => t.name === "Bash") ? /mock-tool: ([^\n]+)/.exec(lastText)?.[1] : null; // only the main loop has tools
     const stream = new ReadableStream({
       async start(c) {
         c.enqueue(ev({ type: "message_start", message: { ...base, content: [], stop_reason: null, stop_sequence: null, usage } }));
+        if (command) {
+          c.enqueue(ev({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: `toolu_mock${id}`, name: "Bash", input: {} } }));
+          c.enqueue(ev({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify({ command, description: "mock tool call" }) } }));
+          c.enqueue(ev({ type: "content_block_stop", index: 0 }));
+          c.enqueue(ev({ type: "message_delta", delta: { stop_reason: "tool_use", stop_sequence: null }, usage: { output_tokens: 1 } }));
+          c.enqueue(ev({ type: "message_stop" }));
+          return c.close();
+        }
         c.enqueue(ev({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }));
         for (let i = 0; i < n; i++) {
           await sleep(intervalMs);

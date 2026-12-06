@@ -18,6 +18,10 @@ export async function runSelftest(suite, app) {
     while (performance.now() - t < ms) { if (re.test(out[which].slice(from))) return performance.now() - t; await sleep(20); }
     return NaN;
   };
+  // The mock numbers each reply with the length of the conversation. The screen is redrawn often, older replies included,
+  // so "a new reply has ended" means: an end marker with a larger number than before.
+  const replyId = () => Math.max(0, ...[...out.claude.matchAll(/END-OF-MOCK-(\d+)/g)].map((m) => Number(m[1])));
+  const untilReply = async (after, ms) => { const t = performance.now(); while (performance.now() - t < ms) { if (replyId() > after) return performance.now() - t; await sleep(20); } return NaN; };
   const visible = (id) => !$(id).hidden && $(id).getClientRects().length > 0;
   const rows = () => [...$("tree").querySelectorAll(".row")].map((r) => r.querySelector(".name").textContent + (r.classList.contains("dir") ? "/" : ""));
   const start = async () => { $("remember").checked = false; await app.begin("selftest-fake-key"); await sleep(300); };
@@ -61,6 +65,15 @@ export async function runSelftest(suite, app) {
       check("the streamed reply is shown", Number.isFinite(reply));
       await sleep(400);
       check("the status bar reports the API call", /API 200 in .+ request/.test($("st-api").textContent), $("st-api").textContent);
+      // The tool loop: the mock asks for a shell command, Claude Code runs it (it needs bash for that) and reports back
+      const seen = replyId();
+      app.claude.write("mock-tool: echo $((6*7)) > tool.txt"); await sleep(300); app.claude.write("\r");
+      const looped = await untilReply(seen, 90000);
+      const made = await app.machine.exec("cat tool.txt 2>&1");
+      check("Claude Code runs a shell command when the model asks for one", Number.isFinite(looped) && made === "42", made);
+      await sleep(900);
+      check("the file it wrote appears in the list", [...$("tree").querySelectorAll(".row .name")].some((n) => n.textContent === "tool.txt"));
+      await app.machine.exec("rm -f tool.txt");
       // Exit and restart
       app.claude.kill(); await sleep(1500);
       check("when Claude Code exits, a Restart prompt is shown", visible("ended") && $("st-state").dataset.state === "ended");
@@ -234,6 +247,16 @@ export async function runSelftest(suite, app) {
       hide(true); await sleep(3000);
       check("hidden while a reply is streaming: not paused", !app.status.paused);
       check("the reply completes in the background", Number.isFinite(await until("claude", /END-OF-MOCK-\d+/, 60000, from)));
+      hide(false); await sleep(500);
+      // Nor while a command runs: no request is in flight then, but Claude Code keeps drawing its progress line
+      const seen = replyId();
+      app.claude.write("mock-tool: sleep 12; echo done > slept.txt"); await sleep(300); app.claude.write("\r"); await sleep(4000);
+      hide(true);
+      let pausedMeanwhile = false;
+      for (const t = performance.now(); performance.now() - t < 90000 && replyId() <= seen; await sleep(100)) pausedMeanwhile ||= app.status.paused;
+      const slept = await app.machine.exec("cat slept.txt 2>&1");
+      check("hidden while a command runs: not paused, and the work finishes", !pausedMeanwhile && replyId() > seen && slept === "done", `paused ${pausedMeanwhile}, file "${slept}"`);
+      await app.machine.exec("rm -f slept.txt");
       hide(false);
     }
 
