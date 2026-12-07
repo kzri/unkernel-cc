@@ -167,9 +167,10 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
     setKey(value) { key = value; },
 
     // Start a program on a terminal: a login shell when kind is "shell", otherwise Claude Code. Both start in the work folder.
-    // Output goes to onOutput(bytes); onEnded() is called when it exits.
+    // Output goes to onOutput(bytes); onEnded() is called when it exits. The result says whether a running Claude Code
+    // was taken over (resumed) instead of a new one started.
     async spawn(kind, { cols, rows }, onOutput, onEnded) {
-      let proc = null;
+      let proc = null, resumed = false;
       if (kind !== "shell" && warm) {
         // Take over the Claude Code that was running when the snapshot was taken. Its terminal is new, so first play
         // what it had written; if the size differs it is told and draws its screen again.
@@ -178,6 +179,7 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
         try {
           proc = await vm.attach(session, { cols, rows, replay: false });
           onOutput(prelude);
+          resumed = true;
         } catch (err) {
           console.warn(`unkernel-cc: the running Claude Code could not be taken over (${err?.message ?? err}); starting it`);
         }
@@ -188,6 +190,7 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
       proc.output.pipeTo(new WritableStream({ write: onOutput })).catch(() => {});
       proc.ended.then(onEnded, onEnded);
       return {
+        resumed, // true: this is the Claude Code from the snapshot, already at its input screen
         write: (data) => { proc.write(data).catch(() => {}); },
         resize: (c, r) => proc.resize(c, r),
         kill: (signal) => proc.kill(signal), // e.g. "STOP" and "CONT" to pause and resume
@@ -213,9 +216,13 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
 
     stats: () => ({ disk: { ...disk.stats, chunks: disk.chunkCount } }),
 
-    // For scripts/mkdisk.mjs: start Claude Code, wait for its input screen, then save the machine and stop it.
-    // Returns the snapshot container (snapshot.mjs). The machine cannot be used afterwards.
-    async snapshot({ buildId, deflate, cols = 120, rows = 40, timeoutMs = 180_000 }) {
+    // For scripts/mkdisk.mjs: start Claude Code, wait until it sits idle at its input screen, then save the machine
+    // and stop it. Returns the snapshot container (snapshot.mjs). The machine cannot be used afterwards.
+    // settleMs: how long to let Claude Code run at its input screen first. It keeps working for a while after the
+    // screen is drawn (deferred startup work; and it only counts a start as healthy after 10 s, until when a restart
+    // falls back to its classic renderer). Whatever is finished here is not repeated in every session.
+    // progress(text) is called once a second while waiting.
+    async snapshot({ buildId, deflate, cols = 120, rows = 40, timeoutMs = 180_000, settleMs = 15_000, progress = () => {} }) {
       listener.kill?.(); // it would not survive the restore; a new one is started then
       const chunks = [];
       let bytes = 0, last = performance.now(), ended = false;
@@ -229,11 +236,31 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
       proc.ended.then(() => { ended = true; }, () => { ended = true; });
       // The input screen is there once a screenful has been written and nothing has followed for a while.
       const start = performance.now();
-      while (!(bytes >= 1000 && performance.now() - last > 3000)) {
-        if (ended) throw new Error("Claude Code exited before its input screen");
-        if (performance.now() - start > timeoutMs) throw new Error("Claude Code did not reach its input screen in time");
-        await new Promise((r) => setTimeout(r, 100));
-      }
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const waitFor = async (done, what) => {
+        while (!(await done())) {
+          if (ended) throw new Error(`Claude Code exited before ${what}`);
+          if (performance.now() - start > timeoutMs) throw new Error(`Claude Code did not reach ${what} in time`);
+          await sleep(100);
+        }
+      };
+      const quiet = () => bytes >= 1000 && performance.now() - last > 3000;
+      await waitFor(quiet, "its input screen");
+      // Then let it settle: the time above, and until it has used next to no CPU for five seconds in a row.
+      const shown = performance.now();
+      const pid = (await vm.exec("pgrep", ["-x", "claude"])).stdout.trim().split("\n")[0];
+      const cpuSeconds = async () => { // user + system time of the process so far
+        const fields = (await vm.exec("cat", [`/proc/${pid}/stat`])).stdout.split(") ").pop().split(" ");
+        return (Number(fields[11]) + Number(fields[12])) / 100;
+      };
+      const samples = []; // [time, cpu seconds], one a second
+      await waitFor(async () => {
+        const now = performance.now();
+        if (!samples.length || now - samples.at(-1)[0] >= 1000) samples.push([now, await cpuSeconds()]);
+        const before = samples.findLast(([t]) => now - t >= 5000);
+        if (samples.at(-1)[0] === now) progress(`at its input screen for ${((now - shown) / 1000).toFixed(0)} s: ${samples.at(-1)[1].toFixed(2)} s of CPU so far${before ? ` (${(samples.at(-1)[1] - before[1]).toFixed(2)} s in the last 5 s)` : ""}, last output ${((now - last) / 1000).toFixed(1)} s ago`);
+        return now - shown >= settleMs && !!before && samples.at(-1)[1] - before[1] < 0.25 && quiet();
+      }, "an idle state");
       let saved = null;
       for (let attempt = 0; !saved; attempt++) { // refused while a request to the work folder is in flight: try again
         try { saved = await vm.snapshot({ stop: true }); } catch (err) { if (attempt >= 5) throw err; await new Promise((r) => setTimeout(r, 500)); }

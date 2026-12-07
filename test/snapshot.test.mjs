@@ -91,7 +91,9 @@ test("the built snapshot is resumed: Claude Code is there at once and takes inpu
   assert.deepEqual([machine.info.start, machine.info.note], ["restored", ""]);
   let text = "";
   const started = performance.now();
-  const claude = await machine.spawn("claude", { cols: 100, rows: 30 }, (b) => { text += plain(dec.decode(b)); }, () => {});
+  let ended = false;
+  const claude = await machine.spawn("claude", { cols: 100, rows: 30 }, (b) => { text += plain(dec.decode(b)); }, () => { ended = true; });
+  assert.equal(claude.resumed, true, "the running Claude Code was taken over");
   assert.ok(/Claude\s*Code/.test(text), "the saved screen is played into the terminal at once");
   assert.ok(performance.now() - started < 3000, "no cold start");
   const from = text.length;
@@ -99,6 +101,12 @@ test("the built snapshot is resumed: Claude Code is there at once and takes inpu
   assert.ok(await eventually(() => /zq/.test(text.slice(from))), "typed keys are echoed by the resumed Claude Code");
   assert.equal(await machine.exec("pwd"), "/home/user/work");
   assert.equal(await machine.exec("id -un", { user: "root" }), "root");
+  // The snapshot holds one Claude Code. Once that has exited, the next one is started.
+  claude.kill();
+  assert.ok(await eventually(() => ended), "it exits when asked");
+  const next = await machine.spawn("claude", { cols: 100, rows: 30 }, () => {}, () => {});
+  assert.equal(next.resumed, false);
+  next.kill();
 });
 
 // Claude Code acts on the date it was first started (kept in its config). In a snapshot that date is the build's:

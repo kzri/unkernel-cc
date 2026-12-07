@@ -19,10 +19,12 @@ const methods = {
   },
   setKey: (key) => machine.setKey(key),
   async spawn(id, kind, size) {
-    procs.set(id, await machine.spawn(kind, size, (bytes) => {
+    const proc = await machine.spawn(kind, size, (bytes) => {
       const copy = bytes.slice(); // the buffer belongs to the kernel side, so pass a copy
       postMessage({ event: "output", id, bytes: copy }, [copy.buffer]);
-    }, () => { procs.delete(id); postMessage({ event: "ended", id }); }));
+    }, () => { procs.delete(id); postMessage({ event: "ended", id }); });
+    procs.set(id, proc);
+    return { resumed: proc.resumed };
   },
   write: (id, data) => procs.get(id)?.write(data),
   resize: (id, cols, rows) => procs.get(id)?.resize(cols, rows),

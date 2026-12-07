@@ -23,6 +23,7 @@ export async function runSelftest(suite, app) {
   const replyId = () => Math.max(0, ...[...out.claude.matchAll(/END-OF-MOCK-(\d+)/g)].map((m) => Number(m[1])));
   const untilReply = async (after, ms) => { const t = performance.now(); while (performance.now() - t < ms) { if (replyId() > after) return performance.now() - t; await sleep(20); } return NaN; };
   const visible = (id) => !$(id).hidden && $(id).getClientRects().length > 0;
+  const waitFor = async (test, ms = 3000) => { for (const t = performance.now(); performance.now() - t < ms; await sleep(30)) if (test()) return true; return !!test(); };
   const rows = () => [...$("tree").querySelectorAll(".row")].map((r) => r.querySelector(".name").textContent + (r.classList.contains("dir") ? "/" : ""));
   const start = async () => { $("remember").checked = false; await app.begin("selftest-fake-key"); await sleep(300); };
   const ready = async () => { await app.started; return until("claude", INPUT_SCREEN, 120000); };
@@ -47,6 +48,7 @@ export async function runSelftest(suite, app) {
       if (app.params.get("start") === "cold") check("asked to start cold: the machine boots and Claude Code is started", start === "booted", start);
       else check("a snapshot in the build is resumed (or there is none)", note === "", `${start}; ${note}`);
       check("the trust prompt is not shown", !/trust\s*this\s*folder/.test(out.claude));
+      if (start === "restored") check("a resumed Claude Code is ready as soon as it is taken over", app.timeline.claudeReady - app.timeline.launched < 100, `${Math.round(app.timeline.claudeReady - app.timeline.launched)} ms after the launch`);
       for (const t = performance.now(); performance.now() - t < 3000 && !/Ready/.test($("boot").textContent);) await sleep(50);
       check("startup progress reports Ready once the input screen is drawn", /Ready/.test($("boot").textContent), $("boot").textContent);
       check("versions are shown in the status bar", /Claude Code \d+\.\d+\.\d+ . Linux \d+\./.test($("st-version").textContent), $("st-version").textContent);
@@ -89,7 +91,7 @@ export async function runSelftest(suite, app) {
 
     else if (suite === "gate") { // the key screen once everything behind it is ready (also used for screenshots)
       check("Claude Code is ready behind the key screen", Number.isFinite(await ready()) && visible("gate"));
-      await sleep(600);
+      await waitFor(() => /Ready/.test($("boot").textContent));
       check("startup progress reports Ready", /Ready/.test($("boot").textContent) && $("boot-bar").style.width === "100%", $("boot").textContent);
       if (app.params.get("fill")) { $("key").value = "sk-ant-example-key-0123456789"; $("msg").textContent = "Saved key loaded. Press Start."; }
     }

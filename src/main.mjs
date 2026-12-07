@@ -1,5 +1,5 @@
 // unkernel-cc: Claude Code in a single HTML file. No server and no install; it opens straight from disk (file://).
-//   1. The page opens on a key screen. Behind it the embedded Linux boots and Claude Code starts right away.
+//   1. The page opens on a key screen. Behind it the embedded Linux is resumed (or boots) with Claude Code running.
 //   2. Once the key is accepted the key screen goes away: Claude Code on the left, the work folder (~/work) and a
 //      shell on the right, a status bar below.
 // Linux runs in a Web Worker (machine.mjs, worker.mjs). The guest has no network; only Claude Code's API calls are
@@ -205,6 +205,14 @@ async function launchClaude() {
   setPhase("starting", "Starting Claude Code");
   $("starting").hidden = false; // until Claude Code draws something
   let quiet = 0, announced = false, drawn = 0;
+  const announce = () => {
+    if (announced) return;
+    announced = true;
+    clearTimeout(quiet);
+    $("starting").hidden = true;
+    timeline.claudeReady ??= performance.now();
+    setPhase("ready"); setBoot("Ready", 100, "done");
+  };
   claude = await machine.spawn("claude", { cols: claudeTerm.term.cols, rows: claudeTerm.term.rows }, (bytes) => {
     drawn += bytes.length;
     claudeTerm.term.write(bytes);
@@ -217,7 +225,7 @@ async function launchClaude() {
     if (!announced && drawn >= 400) {
       $("starting").hidden = true;
       clearTimeout(quiet);
-      quiet = setTimeout(() => { announced = true; timeline.claudeReady ??= performance.now(); setPhase("ready"); setBoot("Ready", 100, "done"); }, 350);
+      quiet = setTimeout(announce, 350);
     }
   }, () => {
     claude = null; status.paused = false;
@@ -228,6 +236,7 @@ async function launchClaude() {
     $("ended").hidden = false;
     if ($("gate").hidden) $("again").focus();
   });
+  if (claude?.resumed) announce(); // taken over from the snapshot: it was at its input screen when that was made
 }
 async function restartClaude() {
   restarting = true;

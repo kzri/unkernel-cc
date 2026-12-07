@@ -72,8 +72,9 @@ async function inWorker(parts, { files, test, onBridge, onFiles }, source) {
     async spawn(kind, size, onOutput, onEnded) {
       const id = ++lastId;
       terminals.set(id, { onOutput, onEnded });
-      await call("spawn", [id, kind, size]);
+      const { resumed } = await call("spawn", [id, kind, size]);
       return {
+        resumed,
         write: (data) => { call("write", [id, data]); },
         resize: (cols, rows) => { call("resize", [id, cols, rows]); },
         kill: (signal) => { call("kill", [id, signal]); },
