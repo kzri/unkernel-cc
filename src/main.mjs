@@ -5,6 +5,7 @@
 // Linux runs in a Web Worker (machine.mjs, worker.mjs). The guest has no network; only Claude Code's API calls are
 // forwarded, by bridge.mjs, to fetch(). The real key stays on this side and is never given to the guest.
 import { FileIndex, sizeText } from "./files.mjs";
+import { fileIcon } from "./icons.mjs";
 import { cleanKey, keyProblem, verifyKey } from "./key.mjs";
 import { splitter } from "./layout.mjs";
 import { unpackParts } from "./loader.mjs";
@@ -13,6 +14,7 @@ import { tabTitle } from "./osc.mjs";
 import { runSelftest } from "./selftest.mjs";
 import { savedKey, savedLayout, WorkStore } from "./store.mjs";
 import { createTerminal } from "./terminal.mjs";
+import { tooltips } from "./tooltip.mjs";
 import { API, WORK } from "./vm.mjs";
 
 const params = new URLSearchParams(location.search);
@@ -46,7 +48,7 @@ function renderStatus() {
     : status.phase !== "ready" ? ["starting", status.detail]
     : status.paused ? ["paused", "Paused while hidden"]
     : status.inflight ? ["working", "Waiting for the API"] : ["ready", "Ready"];
-  $("st-state").dataset.state = state;
+  $("st-state").dataset.state = document.body.dataset.state = state; // the body too: the top bar shows work in progress
   $("st-state-text").textContent = text;
   const last = status.last;
   $("st-api").textContent = !status.requests ? ""
@@ -65,12 +67,25 @@ function note(text, { warn = false, ms = 4000 } = {}) {
   noteTimer = setTimeout(() => { status.note = null; renderStatusSoon(); }, ms);
   renderStatusSoon();
 }
-function setBoot(text, percent, cls = "") { // the progress line on the key screen
+let bootStep = 0; // the step startup is at; a failure stays on it
+function setBoot(text, percent, state = "running") { // startup on the key screen: a line of text, a bar and the steps
   $("boot").textContent = text;
   $("boot-bar").style.width = `${percent}%`;
   $("boot-progress").setAttribute("aria-valuenow", String(percent));
-  $("boot").parentElement.className = `boot ${cls}`;
+  $("system").dataset.state = state; // running, done or failed
+  const steps = [...$("boot-steps").children];
+  if (state !== "failed") bootStep = percent >= 100 ? steps.length : steps.findLastIndex((li) => Number(li.dataset.at) <= percent);
+  for (const [i, li] of steps.entries()) { li.classList.toggle("done", i < bootStep); li.classList.toggle("now", i === bootStep); }
 }
+// What is running, under the steps: the versions once the machine is there, and how long it took to be ready.
+function renderFacts() {
+  const facts = [];
+  if (machine) facts.push(["sparkle", `Claude Code ${machine.info.claudeVersion}`], ["terminal", `Linux ${machine.info.kernelVersion}`]);
+  if (timeline.claudeReady) facts.push(["activity", `${machine?.info.start === "restored" ? "Resumed" : "Started"} in ${(timeline.claudeReady / 1000).toFixed(1)} s`]);
+  $("boot-facts").replaceChildren(...facts.map(([shape, text]) => { const el = document.createElement("span"); el.append(icon(shape), text); return el; }));
+}
+const setLabel = (id, text) => { $(id).querySelector(".label").textContent = text; }; // a button with an icon: its words
+const icon = (name, cls = "") => { const i = document.createElement("i"); i.className = `i i-${name} ${cls}`; return i; };
 function setPhase(phase, detail = "") {
   status.phase = phase; status.detail = detail;
   renderStatusSoon();
@@ -146,7 +161,7 @@ function renderTree() {
     row.className = `row ${r.type}`;
     row.dataset.path = r.path;
     row.title = r.path.slice(1);
-    row.style.paddingLeft = `${10 + r.depth * 14}px`;
+    row.style.setProperty("--depth", String(r.depth));
     row.setAttribute("role", "treeitem");
     row.setAttribute("aria-level", String(r.depth + 1));
     row.tabIndex = r.path === keepTab ? 0 : -1;
@@ -157,16 +172,18 @@ function renderTree() {
     const name = document.createElement("span");
     name.className = "name";
     if (r.type === "dir") {
-      row.setAttribute("aria-expanded", String(r.open));
-      twist.textContent = r.open ? "▾" : "▸";
+      row.setAttribute("aria-expanded", String(r.open)); // the style sheet turns the twist with it
       name.textContent = r.name;
-      row.append(twist, name);
+      row.append(twist, icon(r.open ? "folder-open" : "folder", "fi"), name);
     } else {
       name.textContent = r.type === "symlink" ? `${r.name} →` : r.name;
+      const [shape, kind] = r.type === "symlink" ? ["link", "link"] : fileIcon(r.name);
+      const mark = icon(shape, "fi");
+      mark.dataset.kind = kind;
       const size = document.createElement("span");
       size.className = "size";
       size.textContent = r.type === "file" ? sizeText(r.size) : "";
-      row.append(twist, name, size);
+      row.append(twist, mark, name, size);
     }
     return row;
   });
@@ -221,10 +238,13 @@ function showFile(path, bytes) {
   if (viewing?.url) URL.revokeObjectURL(viewing.url);
   viewing = { path, bytes, text: null, url: null };
   $("viewer-name").textContent = path.slice(1);
-  $("viewer-size").textContent = sizeText(bytes.byteLength);
+  const [shape, kind] = fileIcon(path.split("/").pop());
+  $("viewer-icon").className = `i i-${shape} fi`;
+  $("viewer-icon").dataset.kind = kind;
   const type = IMAGE[path.split(".").pop().toLowerCase()];
   if (!type && bytes.byteLength <= MAX_TEXT) { try { viewing.text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { /* not text */ } }
   const box = $("viewer-text");
+  let lineCount = 0;
   if (type) {
     viewing.url = URL.createObjectURL(new Blob([bytes], { type }));
     $("viewer-img").src = viewing.url;
@@ -232,11 +252,13 @@ function showFile(path, bytes) {
   } else if (viewing.text !== null) {
     const lines = viewing.text.split("\n");
     if (lines.length > 1 && lines.at(-1) === "") lines.pop(); // a final newline does not start another line
+    lineCount = lines.length;
     box.style.setProperty("--digits", String(String(lines.length).length));
     box.replaceChildren(...lines.map((line) => { const el = document.createElement("div"); el.className = "l"; el.textContent = line; return el; }));
   } else {
     box.textContent = `This file can't be shown here (${bytes.byteLength > MAX_TEXT ? "it is too large" : "it is not text"}). Use Download to save it.`;
   }
+  $("viewer-size").textContent = `${lineCount ? `${lineCount.toLocaleString("en")} line${lineCount === 1 ? "" : "s"} · ` : ""}${sizeText(bytes.byteLength)}`;
   box.classList.toggle("note", !type && viewing.text === null);
   $("viewer-copy").hidden = viewing.text === null;
   $("viewer-save").hidden = false;
@@ -325,9 +347,9 @@ const leave = () => { leaving = true; location.reload(); }; // the page's own re
 let armed = 0;
 $("wipe").addEventListener("click", async () => { // takes two presses, to guard against a slip
   if (!armed) {
-    $("wipe").textContent = "Delete all files?";
+    setLabel("wipe", "Delete all files?"); // shown in full while armed (style.css)
     $("wipe").classList.add("armed");
-    armed = setTimeout(() => { armed = 0; $("wipe").textContent = "Clear"; $("wipe").classList.remove("armed"); }, 4000);
+    armed = setTimeout(() => { armed = 0; setLabel("wipe", "Clear"); $("wipe").classList.remove("armed"); }, 4000);
     return;
   }
   await store.clear();
@@ -365,6 +387,7 @@ async function launchClaude() {
     $("starting").hidden = true;
     timeline.claudeReady ??= performance.now();
     setPhase("ready"); setBoot("Ready", 100, "done");
+    renderFacts();
   };
   claude = await machine.spawn("claude", { cols: claudeTerm.term.cols, rows: claudeTerm.term.rows }, (bytes) => {
     drawn += bytes.length;
@@ -436,7 +459,7 @@ document.addEventListener("visibilitychange", () => {
   splitter($("split-y"), $("side"), { axis: "y", variable: "--lower", min: 15, max: 85, initial: 50, onChange: remember("lower") }).set(layout.lower ?? 50);
   const showSide = (shown, save) => { // the terminals refit themselves when their size changes
     document.body.classList.toggle("side-hidden", !shown);
-    $("side-toggle").textContent = shown ? "Hide panel" : "Show panel";
+    setLabel("side-toggle", shown ? "Hide panel" : "Show panel");
     $("side-toggle").setAttribute("aria-pressed", String(shown));
     if (save) savedLayout.set({ ...savedLayout.get(), sideHidden: !shown });
   };
@@ -445,6 +468,7 @@ document.addEventListener("visibilitychange", () => {
 }
 
 // ---- Start in the background: Linux, then Claude Code and the shell, while the user deals with the key ----
+setBoot("Unpacking…", 0);
 const started = (async () => {
   const early = window.__early?.worker ? window.__early : null; // the worker early.mjs started while the page was loading
   if (early) { early.closed = true; Object.assign(timeline, { earlyStart: early.startedAt, earlySent: early.sentAt || undefined }); }
@@ -459,6 +483,7 @@ const started = (async () => {
   machine = await startMachine(parts, { files, test: TEST, onBridge, onFiles }, workerSource, INLINE ? null : early);
   timeline.machineReady = performance.now();
   $("st-version").textContent = `Claude Code ${machine.info.claudeVersion} · Linux ${machine.info.kernelVersion}`;
+  renderFacts();
   setBoot("Starting Claude Code…", 60);
   await Promise.all([launchClaude(), launchShell()]);
   timeline.launched = performance.now();
@@ -483,7 +508,9 @@ async function begin(key) {
   try {
     await started;
     await machine.setKey(key);
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) { $("gate").classList.add("leaving"); await sleep(320); } // fades (style.css)
     $("gate").hidden = true;
+    $("gate").classList.remove("leaving");
     claudeTerm.refit(); shellTerm.refit();
     claudeTerm.term.focus();
   } catch (err) {
@@ -536,6 +563,7 @@ window.addEventListener("beforeunload", (e) => {
   e.returnValue = "";
 });
 renderStatus();
+tooltips();
 
 // ---- ?selftest=<suite>: automated checks, run by scripts/e2e.mjs ----
 if (params.get("selftest")) {

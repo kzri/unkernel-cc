@@ -34,10 +34,10 @@ Options for `npm run disk`:
 3. Use Claude Code on the left. The right side shows the work folder (`~/work`) and a Linux shell.
 
 - Files in `~/work` are saved in the browser and restored the next time you open the file.
-- **Upload** (or drop files on the Files panel) puts files into `~/work`; **Download all** saves it as a `.tar.gz`. Files dropped on Claude Code are uploaded and named in the prompt.
+- **Upload** (or drop files on the Files panel) puts files into `~/work`; **Download all** saves it as a `.tar.gz`. Both are buttons at the top of the Files panel. Files dropped on Claude Code are uploaded and named in the prompt.
 - Click a file to view it. The view follows the file as it changes, and can copy or download it.
 - Text selected in Claude Code is copied to the clipboard. Hold Option (Shift on Windows and Linux) to select with the terminal instead. Links open in a new tab.
-- Drag the dividers to resize the panels (double-click to reset); **Hide panel** gives Claude Code the whole width.
+- Drag the dividers to resize the panels (double-click to reset); **Hide panel** in the top bar gives Claude Code the whole width.
 - The status bar shows what Claude Code is doing, the last API call and whether the files are saved. The tab's title is the one Claude Code sets, with a mark that moves while it works.
 - While the tab is hidden and Claude Code is idle, it is paused to save power; it resumes when the tab is shown again.
 - Closing the tab ends the conversation (the browser asks first); the files stay.

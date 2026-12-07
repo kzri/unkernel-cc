@@ -10,7 +10,7 @@ without its JIT and with a concurrent garbage collector.
 
 | Page load (seconds after navigation starts) | First commit | Cold | Now |
 | --- | --- | --- | --- |
-| First paint (the key screen) | 0.09 | 0.10 | 0.09 |
+| First paint (the key screen, which fades in) | 0.09 | 0.15 | 0.13 |
 | Saved machine handed to the worker | | | 0.31 |
 | File read to the end | | 0.79 | 0.88 |
 | Embedded data unpacked | 1.9 | 0.94 | 1.01 |
@@ -19,8 +19,8 @@ without its JIT and with a concurrent garbage collector.
 
 | Memory of the browser (MB) | First commit | Cold | Now |
 | --- | --- | --- | --- |
-| All processes | 3200-3300 | 2040 | 1790-1815 |
-| Largest process | 2250-2290 | 1305 | 1080-1100 |
+| All processes | 3200-3300 | 2070 | 1850-1885 |
+| Largest process | 2250-2290 | 1315 | 1120-1145 |
 
 | Size of the HTML (MB) | First commit | Cold | Now |
 | --- | --- | --- | --- |

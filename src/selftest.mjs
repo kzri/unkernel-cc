@@ -59,6 +59,9 @@ export async function runSelftest(suite, app) {
       check("the tab is named after Claude Code's window title", await waitFor(() => /Claude Code · unkernel-cc$/.test(document.title)), document.title);
       for (const t = performance.now(); performance.now() - t < 3000 && !/Ready/.test($("boot").textContent);) await sleep(50);
       check("startup progress reports Ready once the input screen is drawn", /Ready/.test($("boot").textContent), $("boot").textContent);
+      const steps = [...$("boot-steps").children];
+      check("every step of the startup is marked done", $("system").dataset.state === "done" && steps.length === 4 && steps.every((li) => li.classList.contains("done") && !li.classList.contains("now")), steps.map((li) => `${li.textContent}:${li.className}`).join(" "));
+      check("the key screen says what is running and how long it took", /Claude Code \d+\.\d+\.\d+Linux \d+\.[^ ]+(Resumed|Started) in \d+\.\d s/.test($("boot-facts").textContent), $("boot-facts").textContent);
       check("versions are shown in the status bar", /Claude Code \d+\.\d+\.\d+ . Linux \d+\./.test($("st-version").textContent), $("st-version").textContent);
       // Entering the key
       $("key").value = "  sk-ant-selftest\n"; $("remember").checked = false;
@@ -165,6 +168,12 @@ export async function runSelftest(suite, app) {
       check("that is remembered too", JSON.parse(localStorage.getItem("unkernel-cc:layout") ?? "{}").sideHidden === true);
       $("side-toggle").click(); await sleep(400);
       check("Show panel brings the files and the shell back", visible("side") && app.terms.claude.cols === wide && app.terms.shell.cols > 10, `${app.terms.claude.cols} columns, shell ${app.terms.shell.cols}`);
+      $("upload").dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })); await sleep(700);
+      const tip = document.querySelector(".tip");
+      const inView = (el) => { const b = el.getBoundingClientRect(); return b.left >= 0 && b.top >= 0 && b.right <= innerWidth && b.bottom <= innerHeight && b.width > 0; };
+      check("a button says what it does when the pointer rests on it", tip.classList.contains("on") && tip.textContent === $("upload").dataset.tip && inView(tip), tip.textContent);
+      $("upload").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); await sleep(50);
+      check("and stops saying it when pressed", tip.hidden);
       check("the shell runs commands in the work folder", Number.isFinite(await shellRun("pwd; echo SHELL-$((6*7))", /\/home\/user\/work[\s\S]*SHELL-42/)));
       const before = out.shell.length; app.shell.write("exit\n"); await sleep(1500);
       check("the shell is reopened after exit", !!app.shell && Number.isFinite(await shellRun("echo BACK-$((1+1))", /BACK-2/)), `${out.shell.length - before} bytes since exit`);
@@ -249,8 +258,11 @@ export async function runSelftest(suite, app) {
       await shellRun("mkdir -p src docs && echo 'print(6*7)' > src/main.py && printf '# notes\\n' > docs/README.md && echo done-1", /done-1/);
       await sleep(900);
       check("files made in the shell appear in the list, folders first", rows().join(" ") === "docs/ README.md src/ main.py", rows().join(" "));
+      const kinds = [...$("tree").querySelectorAll(".row")].map((r) => r.querySelector(".fi").className.match(/i-([a-z-]+)/)[1] + (r.querySelector(".fi").dataset.kind ? `:${r.querySelector(".fi").dataset.kind}` : ""));
+      check("each row has an icon for what it is", kinds.join(" ") === "folder-open file-text:text folder-open file-code:code" && getComputedStyle($("tree").querySelector(".fi")).maskImage.includes("svg"), kinds.join(" "));
       check("the status bar counts files and reports them saved", /^2 files . \d+ B . Saved$/.test($("st-files").textContent), $("st-files").textContent);
       [...$("tree").querySelectorAll(".row")].find((r) => r.dataset.path === "/src/main.py").click(); await sleep(500);
+      check("the head of the view says what kind of file it is and how long", $("viewer-size").textContent === "1 line · 11 B" && $("viewer-icon").dataset.kind === "code", $("viewer-size").textContent);
       check("clicking a file shows its contents, one numbered line each", visible("viewer") && viewerLines().join("|") === "print(6*7)" && $("viewer-name").textContent === "src/main.py" && getComputedStyle($("viewer-text").querySelector(".l"), "::before").content.includes("counter"), JSON.stringify(viewerLines()));
       await shellRun("echo 'print(1)' >> src/main.py && echo done-1b", /done-1b/);
       check("the open file follows changes made in Linux", await waitFor(() => viewerLines().join("|") === "print(6*7)|print(1)"), JSON.stringify(viewerLines()));
@@ -323,7 +335,7 @@ export async function runSelftest(suite, app) {
       check("the list shows them", rows().join(" ") === "sub/ deep/ a.txt c.txt link →", rows().join(" "));
     }
 
-    else if (suite === "reset") { // the status bar actions that remove saved data; they reload, so the stage is kept in sessionStorage
+    else if (suite === "reset") { // the actions that remove saved data; they reload, so the stage is kept in sessionStorage
       await app.started; await sleep(500);
       const stage = Number(sessionStorage.getItem("stage") ?? 0);
       const log = JSON.parse(sessionStorage.getItem("checks") ?? "[]");
@@ -333,7 +345,7 @@ export async function runSelftest(suite, app) {
         keep("there are saved files and a saved key to remove", (await app.store.paths()).length > 0 && app.savedKey.get() !== "");
         $("key-form").requestSubmit(); await sleep(1500);
         $("wipe").click(); await sleep(100);
-        keep("Clear files asks for a second press", $("wipe").classList.contains("armed") && (await app.store.paths()).length > 0, $("wipe").textContent);
+        keep("Clear files asks for a second press, in words", $("wipe").classList.contains("armed") && $("wipe").textContent === "Delete all files?" && getComputedStyle($("wipe").querySelector(".label")).position === "static" && (await app.store.paths()).length > 0, $("wipe").textContent);
         $("wipe").click(); return; // reloads
       }
       if (stage === 1) {

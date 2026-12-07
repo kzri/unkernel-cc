@@ -4,10 +4,12 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { clipboardText, linkTarget } from "./osc.mjs";
 
+// The background is the panels' (--panel in style.css); the cursor takes the page's accent.
 const THEME = {
-  background: "#0d1117", foreground: "#e6edf3", cursor: "#e6edf3", cursorAccent: "#0d1117", selectionBackground: "#264f78",
-  black: "#484f58", red: "#ff7b72", green: "#3fb950", yellow: "#d29922", blue: "#58a6ff", magenta: "#bc8cff", cyan: "#39c5cf", white: "#b1bac4",
-  brightBlack: "#6e7681", brightRed: "#ffa198", brightGreen: "#56d364", brightYellow: "#e3b341", brightBlue: "#79c0ff", brightMagenta: "#d2a8ff", brightCyan: "#56d4dd", brightWhite: "#ffffff",
+  background: "#0b0f17", foreground: "#e4e8f1", cursor: "#e2c792", cursorAccent: "#0b0f17", selectionBackground: "#2b4a80", selectionInactiveBackground: "#22324f",
+  black: "#414b61", red: "#f47670", green: "#4fc590", yellow: "#e6b656", blue: "#7ea8ff", magenta: "#b49cff", cyan: "#54c7d2", white: "#b6bece",
+  brightBlack: "#66728b", brightRed: "#ff9d97", brightGreen: "#74dba9", brightYellow: "#f3cd7d", brightBlue: "#a6c3ff", brightMagenta: "#cdbbff", brightCyan: "#84dde6", brightWhite: "#ffffff",
+  scrollbarSliderBackground: "rgba(150, 170, 210, 0.16)", scrollbarSliderHoverBackground: "rgba(150, 170, 210, 0.28)", scrollbarSliderActiveBackground: "rgba(226, 199, 146, 0.45)",
 };
 
 // Opens a terminal in `el` and keeps it sized to it.
@@ -16,7 +18,7 @@ const THEME = {
 //   onLink(url):    the pointer is over a link (url) or has left it (null); a click opens it in a new tab
 export function createTerminal(el, { fontSize = 13, scrollback = 5000, onCopy = () => {}, onTitle = () => {}, onLink = () => {} } = {}) {
   const term = new Terminal({
-    fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace',
+    fontFamily: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", Consolas, "Liberation Mono", monospace',
     fontSize, lineHeight: 1.15, cursorBlink: true, scrollback, theme: THEME,
     macOptionIsMeta: true, // Option+key reaches the program as Alt (word movement in shells, Claude Code shortcuts)
     // A program that tracks the mouse (Claude Code does) gets the drags; with Option (Shift elsewhere) held the

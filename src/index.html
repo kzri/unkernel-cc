@@ -4,98 +4,154 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#070a10">
 <title>unkernel-cc</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d1117'/%3E%3Cpath d='M8 11l6 5-6 5' fill='none' stroke='%2358a6ff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M16 22h8' stroke='%23e6edf3' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23f7ead0'/%3E%3Cstop offset='.5' stop-color='%23e2c792'/%3E%3Cstop offset='1' stop-color='%23a98650'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='1' y='1' width='30' height='30' rx='8' fill='%23090c13' stroke='url(%23g)' stroke-width='1.5'/%3E%3Cpath d='M9 11.5l5.5 4.5L9 20.5' fill='none' stroke='url(%23g)' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M16.5 21h7' stroke='%23edf0f7' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
 <!-- build:style (replaced with the xterm CSS and src/style.css) -->
 </head>
 <body>
+<!-- The gradient of the mark, defined once for every copy of it on the page -->
+<svg class="defs" width="0" height="0" aria-hidden="true" focusable="false"><defs>
+  <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f7ead0"/><stop offset=".5" stop-color="#e2c792"/><stop offset="1" stop-color="#a98650"/></linearGradient>
+  <symbol id="mark" viewBox="0 0 32 32"><rect x="1" y="1" width="30" height="30" rx="8" fill="#090c13" stroke="url(#gold)" stroke-width="1.4"/><path d="M9 11.5l5.5 4.5L9 20.5" fill="none" stroke="url(#gold)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.5 21h7" stroke="#edf0f7" stroke-width="2.4" stroke-linecap="round"/></symbol>
+</defs></svg>
 
 <!-- 1. The key screen. It covers the work screen until a key is accepted. -->
 <div id="gate">
-  <form id="key-form" class="card" autocomplete="off" onsubmit="return false">
-    <div class="brand">
-      <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#161b22" stroke="#30363d"/><path d="M8 11l6 5-6 5" fill="none" stroke="#58a6ff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path d="M16 22h8" stroke="#e6edf3" stroke-width="3" stroke-linecap="round"/></svg>
-      <h1>unkernel-cc</h1>
-    </div>
-    <p class="sub">Claude Code on a Linux that runs inside this page.</p>
-    <label for="key">Anthropic API key</label>
-    <div class="field">
-      <input id="key" type="password" placeholder="sk-ant-&hellip;" autocomplete="off" spellcheck="false" autocapitalize="off">
-      <button id="key-show" type="button" class="ghost" aria-pressed="false" aria-controls="key">Show</button>
-    </div>
-    <p class="hint">The key stays in this page and is sent only to api.anthropic.com.</p>
-    <label class="check"><input id="remember" type="checkbox" checked> Save key in this browser (unencrypted)</label>
-    <button id="go" class="primary">Start</button>
-    <button id="skip" type="button" class="ghost" hidden>Start without checking</button>
-    <p id="msg" role="status" aria-live="polite"></p>
-    <div class="boot" aria-live="polite">
+  <div class="gate-bg" aria-hidden="true"><i class="glow a"></i><i class="glow b"></i><i class="rings"></i><i class="grid"></i></div>
+  <div class="gate-inner">
+    <header class="gate-brand">
+      <svg class="mark" width="34" height="34" aria-hidden="true"><use href="#mark"/></svg>
+      <span class="wordmark">unkernel<b>-cc</b></span>
+      <span class="grow"></span>
+      <span class="chip quiet"><i class="i i-shield"></i>Runs in this tab</span>
+    </header>
+
+    <section class="gate-hero" aria-label="About">
+      <p class="eyebrow">Claude Code &middot; in a single file</p>
+      <h1>Claude Code on a Linux that runs inside this page.</h1>
+      <p class="lead">No server and no install. One HTML file, opened straight from disk.</p>
+      <ul class="assure">
+        <li><span class="tile"><i class="i i-key"></i></span><div><b>Your key stays in this browser</b><span>It is sent only to api.anthropic.com and never given to the guest.</span></div></li>
+        <li><span class="tile"><i class="i i-box"></i></span><div><b>Sealed off from the network</b><span>The Linux guest has none. Only Claude Code's API calls leave the page.</span></div></li>
+        <li><span class="tile"><i class="i i-database"></i></span><div><b>Your work is kept</b><span>Everything in ~/work is saved in this browser between sessions.</span></div></li>
+      </ul>
+    </section>
+
+    <form id="key-form" class="card" autocomplete="off" onsubmit="return false">
+      <div class="card-head">
+        <span class="tile gold"><i class="i i-lock"></i></span>
+        <div><h2>Sign in</h2><p class="sub">Start a session with your Anthropic API key.</p></div>
+      </div>
+      <label for="key">Anthropic API key</label>
+      <div class="field">
+        <i class="i i-key lead-icon"></i>
+        <input id="key" type="password" placeholder="sk-ant-&hellip;" autocomplete="off" spellcheck="false" autocapitalize="off">
+        <button id="key-show" type="button" class="ghost" aria-pressed="false" aria-controls="key">Show</button>
+      </div>
+      <p class="hint"><i class="i i-shield"></i>The key stays in this page and is sent only to api.anthropic.com.</p>
+      <label class="check"><input id="remember" type="checkbox" checked><span class="box"><i class="i i-check"></i></span><span>Save key in this browser (unencrypted)</span></label>
+      <button id="go" class="primary big"><span>Start</span><i class="i i-arrow-right"></i></button>
+      <button id="skip" type="button" class="ghost" hidden>Start without checking</button>
+      <p id="msg" role="status" aria-live="polite"></p>
+    </form>
+
+    <section id="system" class="system" data-state="running" aria-label="Startup">
+      <div class="system-head">
+        <span class="eyebrow">System</span>
+        <span id="boot" aria-live="polite">Unpacking&hellip;</span>
+      </div>
       <div class="progress" role="progressbar" aria-label="Startup" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="boot-progress"><i id="boot-bar"></i></div>
-      <span id="boot">Unpacking&hellip;</span>
-    </div>
-  </form>
+      <ol class="steps" id="boot-steps" aria-hidden="true">
+        <li data-at="0"><i class="pip"></i>Unpack</li>
+        <li data-at="35"><i class="pip"></i>Linux</li>
+        <li data-at="60"><i class="pip"></i>Claude Code</li>
+        <li data-at="100"><i class="pip"></i>Ready</li>
+      </ol>
+      <p id="boot-facts" class="facts"></p><!-- what is running, filled in as it becomes known -->
+    </section>
+  </div>
 </div>
 
-<!-- 2. The work screen: Claude Code on the left, the work folder and a shell on the right, a status bar below. -->
+<!-- 2. The work screen: a bar on top, Claude Code on the left, the work folder and a shell on the right, a status bar below. -->
 <div id="app">
+  <header id="appbar">
+    <span class="brand"><svg class="mark" width="24" height="24" aria-hidden="true"><use href="#mark"/></svg><span class="wordmark">unkernel<b>-cc</b></span></span>
+    <span class="sep wide" aria-hidden="true"></span>
+    <span class="crumb"><i class="i i-folder"></i><span>Workspace</span><code>~/work</code></span>
+    <span class="grow"></span>
+    <span class="chip" data-tip="The Linux guest has no network. Only Claude Code's API calls leave this page, straight to api.anthropic.com."><i class="i i-shield"></i>Sandboxed</span>
+    <span class="chip" data-tip="The API key is kept on the page side and is never given to the guest."><i class="i i-lock"></i>Key protected</span>
+    <span class="sep" aria-hidden="true"></span>
+    <button id="side-toggle" class="tool" aria-pressed="true" aria-controls="side" data-tip="Show or hide the files and the shell"><i class="i i-panel"></i><span class="label sr">Hide panel</span></button>
+    <button id="forget" class="ghost with-icon" data-tip="Forget the saved key and return to the key screen"><i class="i i-logout"></i><span>Sign out</span></button>
+    <i class="busy" aria-hidden="true"></i>
+  </header>
   <main id="panes">
     <section id="claude-pane" class="pane" aria-label="Claude Code">
       <header class="pane-head">
-        <span class="title">Claude Code</span><span id="claude-title" class="subtitle"></span><span class="grow"></span>
-        <button id="restart" class="ghost" title="Start Claude Code again (files are kept)">Restart</button>
-        <button id="side-toggle" class="ghost" aria-pressed="true" aria-controls="side" title="Show or hide the files and the shell">Hide panel</button>
+        <i class="i i-sparkle badge"></i><span class="title">Claude Code</span><span id="claude-title" class="subtitle"></span><span class="grow"></span>
+        <button id="restart" class="ghost with-icon" data-tip="Start Claude Code again (files are kept)"><i class="i i-refresh"></i><span>Restart</span></button>
       </header>
       <div class="pane-body">
         <div id="term" class="term"></div>
         <div id="starting" class="overlay quiet" hidden><p><i class="spinner" aria-hidden="true"></i>Starting Claude Code&hellip;</p></div>
         <div id="ended" class="overlay" hidden>
-          <div class="card small"><p>Claude Code has exited.</p><button id="again" class="primary">Restart</button></div>
+          <div class="card dialog">
+            <span class="tile"><i class="i i-power"></i></span>
+            <div><p class="dialog-title">Claude Code has exited.</p><p class="dialog-sub">The files in ~/work are kept.</p></div>
+            <button id="again" class="primary">Restart</button>
+          </div>
         </div>
-        <div id="claude-drop" class="drop-hint" hidden>Drop to upload into ~/work and name in the prompt</div>
+        <div id="claude-drop" class="drop-hint" hidden><span><i class="i i-upload"></i>Drop to upload into ~/work and name in the prompt</span></div>
       </div>
     </section>
     <div id="split-x" class="splitter x" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" tabindex="0"></div>
     <aside id="side">
       <section id="files-pane" class="pane" aria-label="Work folder">
         <header class="pane-head">
-          <span class="title">Files</span><code>~/work</code><span class="grow"></span>
-          <button id="upload" class="ghost" title="Upload files into ~/work (or drop them on this panel)">Upload</button>
-          <button id="download-all" class="ghost" title="Download ~/work as a .tar.gz">Download all</button>
-          <button id="wipe" class="ghost" title="Delete everything in ~/work">Clear</button>
+          <i class="i i-folder badge"></i><span class="title">Files</span><code>~/work</code><span class="grow"></span>
+          <button id="upload" class="tool" data-tip="Upload files into ~/work (or drop them on this panel)"><i class="i i-upload"></i><span class="label sr">Upload</span></button>
+          <button id="download-all" class="tool" data-tip="Download ~/work as a .tar.gz"><i class="i i-download"></i><span class="label sr">Download all</span></button>
+          <button id="wipe" class="tool" data-tip="Delete everything in ~/work"><i class="i i-trash"></i><span class="label sr">Clear</span></button>
           <input id="upload-input" type="file" multiple hidden>
         </header>
         <div class="pane-body" id="files-body">
           <div id="tree-wrap">
-            <p id="empty">No files yet. Files that Claude Code or the shell create appear here. Drop files on this panel to upload them.</p>
+            <div id="empty" class="empty">
+              <span class="tile"><i class="i i-folder-open"></i></span>
+              <b>No files yet</b>
+              <p>Files that Claude Code or the shell create appear here. Drop files on this panel to upload them.</p>
+            </div>
             <div id="tree" role="tree" aria-label="Files in ~/work"></div>
           </div>
           <div id="viewer" hidden>
             <div class="viewer-head">
-              <button id="viewer-back" type="button" class="ghost" aria-label="Back to the file list">&larr; Files</button>
-              <b id="viewer-name"></b><span id="viewer-size" class="muted"></span>
-              <button id="viewer-copy" type="button" class="ghost" title="Copy the text of this file">Copy</button>
-              <button id="viewer-save" type="button" class="ghost">Download</button>
+              <button id="viewer-back" type="button" class="ghost with-icon" aria-label="Back to the file list"><i class="i i-chevron-left"></i><span>Files</span></button>
+              <i id="viewer-icon" class="i i-file fi"></i><b id="viewer-name"></b><span id="viewer-size" class="muted"></span>
+              <button id="viewer-copy" type="button" class="tool" data-tip="Copy the text of this file"><i class="i i-copy"></i><span class="label sr">Copy</span></button>
+              <button id="viewer-save" type="button" class="tool" data-tip="Download this file"><i class="i i-download"></i><span class="label sr">Download</span></button>
             </div>
             <div id="viewer-text" class="code" tabindex="0"></div>
             <div id="viewer-image" hidden><img id="viewer-img" alt=""></div>
           </div>
-          <div id="drop-hint" class="drop-hint" hidden>Drop to upload into ~/work</div>
+          <div id="drop-hint" class="drop-hint" hidden><span><i class="i i-upload"></i>Drop to upload into ~/work</span></div>
         </div>
       </section>
       <div id="split-y" class="splitter y" role="separator" aria-orientation="horizontal" aria-label="Resize the shell" tabindex="0"></div>
       <section id="shell-pane" class="pane" aria-label="Shell">
-        <header class="pane-head"><span class="title">Shell</span><code>~/work</code></header>
+        <header class="pane-head"><i class="i i-terminal badge"></i><span class="title">Shell</span><code>~/work</code></header>
         <div class="pane-body"><div id="shell" class="term"></div></div>
       </section>
     </aside>
   </main>
   <footer id="status">
     <span id="st-state" class="pill" data-state="starting"><i class="dot"></i><span id="st-state-text">Starting</span></span>
-    <span id="st-api" class="item" title="Requests forwarded to api.anthropic.com"></span>
-    <span id="st-files" class="item" title="The contents of ~/work are saved in this browser"></span>
+    <span id="st-api" class="item" data-icon="activity" data-tip="Requests forwarded to api.anthropic.com"></span>
+    <span id="st-files" class="item" data-icon="database" data-tip="The contents of ~/work are saved in this browser"></span>
     <span id="st-note" class="item note" role="status" aria-live="polite"></span>
     <span class="grow"></span>
     <span id="st-version" class="item muted"></span>
-    <button id="forget" class="ghost" title="Forget the saved key and return to the key screen">Sign out</button>
   </footer>
 </div>
 

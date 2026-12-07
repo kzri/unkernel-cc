@@ -2,7 +2,7 @@
 //  npm run build          (run npm run disk first, to make build/disk.bin)
 //
 // Two markers in src/index.html are replaced:
-//  <!-- build:style -->    the xterm CSS + src/style.css
+//  <!-- build:style -->    the xterm CSS + the icons (src/icons.mjs) + src/style.css
 //  <!-- build:scripts -->  the embedded data as base64 (kernel and Alpine gzipped; the Claude Code disk and the
 //                          snapshot of the started machine, if there is one, are packed already) and
 //                          src/worker.mjs, src/early.mjs and src/main.mjs, each bundled into one script.
@@ -13,6 +13,7 @@ import { createWriteStream, existsSync, mkdirSync, readFileSync, statSync } from
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { fetchDistro } from "unkernel/node";
+import { iconsCss } from "../src/icons.mjs";
 
 const root = (p) => fileURLToPath(new URL(`../${p}`, import.meta.url));
 const DISK = root("build/disk.bin");
@@ -42,7 +43,7 @@ const cut = (text, mark) => {
 };
 const [head, afterStyle] = cut(template, "style");
 const [body, tail] = cut(afterStyle, "scripts");
-const css = readFileSync(root("node_modules/@xterm/xterm/css/xterm.css"), "utf8") + "\n" + readFileSync(root("src/style.css"), "utf8");
+const css = readFileSync(root("node_modules/@xterm/xterm/css/xterm.css"), "utf8") + "\n" + iconsCss() + readFileSync(root("src/style.css"), "utf8");
 
 // ---- Write it out (in pieces; the embedded data is large) ----
 mkdirSync(root("dist"), { recursive: true });
