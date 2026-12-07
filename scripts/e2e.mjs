@@ -3,11 +3,12 @@
 //   node scripts/e2e.mjs                 the default suites (no network needed: the API is mocked)
 //   node scripts/e2e.mjs smoke files     only these suites
 //   node scripts/e2e.mjs live            against the real API with a fake key (expects a 401; needs a network)
+//   node scripts/e2e.mjs gateway         a page built for a gateway (API_URL=...), against a stand-in gateway on this computer
 //   node scripts/e2e.mjs perf            measurements (add MEMORY=1 or MEMORY=gc for the browser's memory use)
 // Environment: CHROME (the browser binary), PAGE (another HTML file), SHOT (a folder to save a screenshot per run),
 // WINDOW (the window size, "1440,820" by default), VERBOSE=1 (print the detail of passing checks too),
 // QUERY (more page switches to add to every load, e.g. QUERY='env={"BUN_JSC_useJIT":"0"}' to compare a setting).
-import { execSync, spawn } from "node:child_process";
+import { execFileSync, execSync, spawn } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -35,14 +36,27 @@ const SUITES = {
   many: [`selftest=many&${offline}`],
   live: ["selftest=live"],
   perf: [`selftest=perf&${offline}`],
+  gateway: [], // prepared below: it needs a gateway to talk to and a page built for it
 };
-const DEFAULT = ["smoke", "layout", "files", "terminal", "many", "persist", "pause", "inline", "cold", "aged", "late"];
+const DEFAULT = ["smoke", "layout", "files", "terminal", "many", "persist", "pause", "inline", "cold", "aged", "late", "gateway"];
+// Suites that need something set up first. Returns the page to open, its loads, and what to undo afterwards.
+const PREPARE = {
+  async gateway() { // start scripts/fake-gateway.mjs and build a page whose API calls go to it; the key is the stand-in's own
+    const { startGateway } = await import("./fake-gateway.mjs");
+    const gateway = await startGateway();
+    const out = "build/gateway.html";
+    try {
+      execFileSync(process.execPath, [root("scripts/build.mjs")], { env: { ...process.env, API_URL: gateway.url, OUT: out }, stdio: ["ignore", "ignore", "inherit"] });
+    } catch (err) { await gateway.close(); throw err; }
+    return { page: root(out), loads: [`selftest=gateway&key=${gateway.key}`], done: async () => { await gateway.close(); rmSync(root(out), { force: true }); } };
+  },
+};
 
 // Open the page with `query` in a fresh browser on `profile`, wait for its self-test and return the result.
-async function load(query, profile, shot) {
+async function load(query, profile, shot, page = PAGE) {
   const port = 9400 + Math.floor(Math.random() * 500);
   const chrome = spawn(CHROME, ["--headless=new", `--window-size=${process.env.WINDOW ?? "1440,820"}`, `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: "ignore" });
-  const url = `${pathToFileURL(PAGE)}?${query}${process.env.QUERY ? `&${process.env.QUERY}` : ""}`;
+  const url = `${pathToFileURL(page)}?${query}${process.env.QUERY ? `&${process.env.QUERY}` : ""}`;
   const logs = [];
   try {
     let target;
@@ -108,11 +122,13 @@ if (process.env.SHOT) mkdirSync(process.env.SHOT, { recursive: true });
 let failed = 0, passed = 0;
 for (const suite of wanted) {
   const profile = root(`build/chrome-profile-${suite}-${process.pid}`);
+  const prepared = await PREPARE[suite]?.();
+  const loads = prepared?.loads ?? SUITES[suite];
   try {
-    for (const [i, query] of SUITES[suite].entries()) {
-      const shot = process.env.SHOT ? `${process.env.SHOT}/${suite}${SUITES[suite].length > 1 ? `-${i + 1}` : ""}.png` : null;
-      const r = await load(query, profile, shot);
-      console.log(`\n${suite}${SUITES[suite].length > 1 ? ` ${i + 1}/${SUITES[suite].length}` : ""}  (${r.suite}${r.mode ? `, ${r.mode}` : ""}${r.start ? `, ${r.start}` : ""}, ${r.seconds.toFixed(1)} s)`);
+    for (const [i, query] of loads.entries()) {
+      const shot = process.env.SHOT ? `${process.env.SHOT}/${suite}${loads.length > 1 ? `-${i + 1}` : ""}.png` : null;
+      const r = await load(query, profile, shot, prepared?.page);
+      console.log(`\n${suite}${loads.length > 1 ? ` ${i + 1}/${loads.length}` : ""}  (${r.suite}${r.mode ? `, ${r.mode}` : ""}${r.start ? `, ${r.start}` : ""}, ${r.seconds.toFixed(1)} s)`);
       for (const c of r.checks) {
         c.ok ? passed++ : failed++;
         console.log(`  ${c.ok ? "✔" : "✖"} ${c.name}${c.detail && (!c.ok || process.env.VERBOSE) ? `\n      ${String(c.detail).replace(/\n/g, "\n      ")}` : ""}`);
@@ -124,6 +140,7 @@ for (const suite of wanted) {
     }
   } finally {
     rmSync(profile, { recursive: true, force: true });
+    await prepared?.done();
   }
 }
 console.log(`\n${passed} passed, ${failed} failed`);

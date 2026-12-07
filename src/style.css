@@ -41,6 +41,8 @@ p { margin: 0; }
 .tile.gold, .assure .tile { color: var(--gold-2); background: linear-gradient(180deg, rgb(226 199 146 / .16), rgb(226 199 146 / .04)); border-color: rgb(226 199 146 / .26); }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px 0 8px; border-radius: 999px; border: 1px solid var(--line-2); background: rgb(150 170 210 / .05); color: var(--text-2); font-size: 11.5px; font-weight: 500; white-space: nowrap; flex: none; }
 .chip .i { width: 13px; height: 13px; color: var(--gold-2); }
+.chip.gateway { flex: 0 1 auto; min-width: 0; border-color: var(--gold-line); } /* where API calls go, when not to Anthropic */
+.chip.gateway span { overflow: hidden; text-overflow: ellipsis; max-width: 28ch; }
 .eyebrow { font-size: 10.5px; font-weight: 650; letter-spacing: .22em; text-transform: uppercase; color: var(--gold-2); }
 
 /* Buttons and fields */

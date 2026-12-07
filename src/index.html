@@ -16,6 +16,7 @@
   <symbol id="mark" viewBox="0 0 32 32"><rect x="1" y="1" width="30" height="30" rx="8" fill="#090c13" stroke="url(#gold)" stroke-width="1.4"/><path d="M9 11.5l5.5 4.5L9 20.5" fill="none" stroke="url(#gold)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.5 21h7" stroke="#edf0f7" stroke-width="2.4" stroke-linecap="round"/></symbol>
 </defs></svg>
 
+<!-- The {{...}} marks are the words that depend on where API calls go; the build fills them in (src/api.mjs). -->
 <!-- 1. The key screen. It covers the work screen until a key is accepted. -->
 <div id="gate">
   <div class="gate-bg" aria-hidden="true"><i class="glow a"></i><i class="glow b"></i><i class="rings"></i><i class="grid"></i></div>
@@ -32,7 +33,7 @@
       <h1>Claude Code on a Linux that runs inside this page.</h1>
       <p class="lead">No server and no install. One HTML file, opened straight from disk.</p>
       <ul class="assure">
-        <li><span class="tile"><i class="i i-key"></i></span><div><b>Your key stays in this browser</b><span>It is sent only to api.anthropic.com and never given to the guest.</span></div></li>
+        <li><span class="tile"><i class="i i-key"></i></span><div><b>Your key stays in this browser</b><span>It is sent only to {{api-host}} and never given to the guest.</span></div></li>
         <li><span class="tile"><i class="i i-box"></i></span><div><b>Sealed off from the network</b><span>The Linux guest has none. Only Claude Code's API calls leave the page.</span></div></li>
         <li><span class="tile"><i class="i i-database"></i></span><div><b>Your work is kept</b><span>Everything in ~/work is saved in this browser between sessions.</span></div></li>
       </ul>
@@ -41,15 +42,15 @@
     <form id="key-form" class="card" autocomplete="off" onsubmit="return false">
       <div class="card-head">
         <span class="tile gold"><i class="i i-lock"></i></span>
-        <div><h2>Sign in</h2><p class="sub">Start a session with your Anthropic API key.</p></div>
+        <div><h2>Sign in</h2><p class="sub">{{key-sub}}</p></div>
       </div>
-      <label for="key">Anthropic API key</label>
+      <label for="key">{{key-label}}</label>
       <div class="field">
         <i class="i i-key lead-icon"></i>
-        <input id="key" type="password" placeholder="sk-ant-&hellip;" autocomplete="off" spellcheck="false" autocapitalize="off">
+        <input id="key" type="password" placeholder="{{key-placeholder}}" autocomplete="off" spellcheck="false" autocapitalize="off">
         <button id="key-show" type="button" class="ghost" aria-pressed="false" aria-controls="key">Show</button>
       </div>
-      <p class="hint"><i class="i i-shield"></i>The key stays in this page and is sent only to api.anthropic.com.</p>
+      <p class="hint"><i class="i i-shield"></i><span id="key-hint">{{key-hint}}</span></p>
       <label class="check"><input id="remember" type="checkbox" checked><span class="box"><i class="i i-check"></i></span><span>Save key in this browser (unencrypted)</span></label>
       <button id="go" class="primary big"><span>Start</span><i class="i i-arrow-right"></i></button>
       <button id="skip" type="button" class="ghost" hidden>Start without checking</button>
@@ -80,8 +81,9 @@
     <span class="sep wide" aria-hidden="true"></span>
     <span class="crumb"><i class="i i-folder"></i><span>Workspace</span><code>~/work</code></span>
     <span class="grow"></span>
-    <span class="chip" data-tip="The Linux guest has no network. Only Claude Code's API calls leave this page, straight to api.anthropic.com."><i class="i i-shield"></i>Sandboxed</span>
+    <span class="chip" data-tip="The Linux guest has no network. Only Claude Code's API calls leave this page, straight to {{api-host}}."><i class="i i-shield"></i>Sandboxed</span>
     <span class="chip" data-tip="The API key is kept on the page side and is never given to the guest."><i class="i i-lock"></i>Key protected</span>
+    {{gateway-chip}}
     <span class="sep" aria-hidden="true"></span>
     <button id="help" class="tool" aria-expanded="false" aria-controls="help-pop" data-tip="Good to know"><i class="i i-info"></i><span class="label sr">Tips</span></button>
     <button id="side-toggle" class="tool" aria-pressed="true" aria-controls="side" data-tip="Show or hide the files and the shell"><i class="i i-panel"></i><span class="label sr">Hide panel</span></button>
@@ -159,7 +161,7 @@
   </main>
   <footer id="status">
     <span id="st-state" class="pill" data-state="starting"><i class="dot"></i><span id="st-state-text">Starting</span></span>
-    <span id="st-api" class="item" data-icon="activity" data-tip="Requests forwarded to api.anthropic.com, and how long the last ones took"><span id="st-api-text"></span><span id="st-api-spark" class="spark" aria-hidden="true"></span></span>
+    <span id="st-api" class="item" data-icon="activity" data-tip="Requests forwarded to {{api-host}}, and how long the last ones took"><span id="st-api-text"></span><span id="st-api-spark" class="spark" aria-hidden="true"></span></span>
     <span id="st-files" class="item" data-icon="database" data-tip="The contents of ~/work are saved in this browser"></span>
     <span id="st-note" class="item note" role="status" aria-live="polite"></span>
     <span class="grow"></span>

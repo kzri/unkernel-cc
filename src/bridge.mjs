@@ -6,11 +6,14 @@
 //            ANTHROPIC_BASE_URL=http://127.0.0.1:8080 claude ...
 //
 // The API key is added on the host. The guest only needs a placeholder; the real key never enters it.
+// upstream is api.anthropic.com or, with gateway: true, a gateway that speaks the same API (src/api.mjs).
+import { ANTHROPIC, browserHeaders, keyHeaders } from "./api.mjs";
+
 const DROP_REQUEST = ["host", "connection", "content-length", "transfer-encoding", "accept-encoding", "keep-alive", "expect", "user-agent", "origin", "referer"];
 const REASON = { 200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 413: "Payload Too Large", 429: "Too Many Requests", 500: "Internal Server Error", 529: "Overloaded" };
 const DROP_RESPONSE = ["content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive"];
 
-export function apiBridge({ upstream = "https://api.anthropic.com", getKey = () => "", log = () => {}, fetchImpl = (...a) => fetch(...a) } = {}) {
+export function apiBridge({ upstream = ANTHROPIC, gateway = false, getKey = () => "", log = () => {}, fetchImpl = (...a) => fetch(...a) } = {}) {
   return async (c) => {
     const reader = c.stdin.getReader();
     const writer = c.stdout.getWriter();
@@ -67,10 +70,11 @@ export function apiBridge({ upstream = "https://api.anthropic.com", getKey = () 
     const key = getKey();
     if (key) {
       headers.delete("authorization");
-      headers.set("x-api-key", key);
+      headers.delete("x-api-key");
+      for (const [name, value] of Object.entries(keyHeaders(key, gateway))) headers.set(name, value);
     }
     for (const name of DROP_REQUEST) headers.delete(name);
-    headers.set("anthropic-dangerous-direct-browser-access", "true"); // declares a direct call from a browser
+    for (const [name, value] of Object.entries(browserHeaders(gateway))) headers.set(name, value); // to Anthropic: declares a direct call from a browser
 
     const started = Date.now();
     log({ phase: "request", method, path }); // every call is reported as it goes: request, then response and done, or error

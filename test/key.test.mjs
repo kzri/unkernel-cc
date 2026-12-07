@@ -26,6 +26,16 @@ test("verifyKey: 200 is ok and the request carries the key and the browser heade
   assert.equal(seen.headers["anthropic-dangerous-direct-browser-access"], "true");
 });
 
+test("verifyKey: a gateway is asked with a bearer token, and nothing meant for Anthropic alone", async () => {
+  let seen;
+  const r = await verifyKey("k1", { api: "https://gateway.example:4000/anthropic", gateway: true, fetchImpl: async (url, init) => { seen = { url, headers: init.headers }; return { status: 200 }; } });
+  assert.deepEqual(r, { state: "ok", detail: "" });
+  assert.equal(seen.url, "https://gateway.example:4000/anthropic/v1/models?limit=1");
+  assert.deepEqual(seen.headers, { authorization: "Bearer k1", "anthropic-version": "2023-06-01" });
+  assert.equal((await verifyKey("k", { api, gateway: true, fetchImpl: async () => ({ status: 401 }) })).state, "invalid");
+  assert.equal((await verifyKey("k", { api, gateway: true, fetchImpl: async () => ({ status: 404 }) })).state, "ok", "a gateway without a model list: left to Claude Code");
+});
+
 test("verifyKey: 401 is invalid; other statuses are left to Claude Code", async () => {
   assert.equal((await verifyKey("k", { api, fetchImpl: async () => ({ status: 401 }) })).state, "invalid");
   assert.equal((await verifyKey("k", { api, fetchImpl: async () => ({ status: 429 }) })).state, "ok");

@@ -48,6 +48,19 @@ test("a GET is forwarded with the host's key and the response comes back as HTTP
   assert.deepEqual(log.map((e) => [e.phase, e.method, e.path, e.status]), [["request", "GET", "/v1/models?limit=1", undefined], ["response", "GET", "/v1/models?limit=1", 200], ["done", "GET", "/v1/models?limit=1", 200]]);
 });
 
+test("to a gateway the key goes as a bearer token, under the gateway's path, and the bridge adds nothing meant for Anthropic", async () => {
+  const up = upstream(() => new Response("{}", { status: 200 }));
+  const { c } = connection(["POST /v1/messages?beta=true HTTP/1.1\r\nAuthorization: Bearer placeholder\r\nX-Api-Key: from-guest\r\nAnthropic-Version: 2023-06-01\r\nAnthropic-Beta: a,b\r\nContent-Length: 2\r\n\r\n{}"]);
+  await apiBridge({ upstream: "https://gateway.example:4000/anthropic", gateway: true, getKey: () => "gateway-key", fetchImpl: up.fetchImpl })(c);
+  const sent = up.seen[0];
+  assert.equal(sent.url, "https://gateway.example:4000/anthropic/v1/messages?beta=true");
+  assert.equal(sent.headers.authorization, "Bearer gateway-key");
+  assert.equal(sent.headers["x-api-key"], undefined);
+  assert.equal(sent.headers["anthropic-dangerous-direct-browser-access"], undefined);
+  assert.equal(sent.headers["anthropic-version"], "2023-06-01"); // Claude Code's own headers go along
+  assert.equal(sent.headers["anthropic-beta"], "a,b");
+});
+
 test("without a host key the guest's credentials pass through unchanged", async () => {
   const up = upstream(() => new Response("", { status: 204 }));
   const { c } = connection(["GET / HTTP/1.1\r\nx-api-key: from-guest\r\n\r\n"]);

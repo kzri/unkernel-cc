@@ -1,11 +1,14 @@
 // The Linux that runs Claude Code: boots from the embedded kernel, Alpine image and Claude Code disk,
 // and sets up the bridge to the API (bridge.mjs). Works the same on the page thread, inside a Web Worker and under Node.
 import { createKernel, decodeSnapshot, encodeSnapshot, MemoryFs } from "unkernel"; // the web build in the browser, the Node build under Node
+import { apiBase, isGateway } from "./api.mjs";
 import { apiBridge, BRIDGE_LISTEN, BRIDGE_URL, mockApi } from "./bridge.mjs";
 import { gunzip, LazyDisk, parseImage } from "./lazy-disk.mjs";
 import { DEVICE_ATTRIBUTES_ANSWER, DEVICE_ATTRIBUTES_QUERY, packSnapshot, terminalPrelude, unpackSnapshot } from "./snapshot.mjs";
 
-export const API = "https://api.anthropic.com";
+// Where API calls go: api.anthropic.com, or the gateway given when the page was built (API_URL=..., see src/api.mjs).
+// scripts/build.mjs puts the address in place of BUILD_API_URL; under Node there is no such name.
+export const API = apiBase(typeof BUILD_API_URL === "string" ? BUILD_API_URL : "");
 export const WORK = "/home/user/work";
 
 // parts: { kernel, distro, disk, snapshot? }, each a Uint8Array. kernel and distro may be gzipped (the page embeds
@@ -76,7 +79,7 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
   const options = (disk) => ({
     kernel, distro, disks: [disk],
     mounts: test.workOnDisk ? {} : { [WORK]: work }, // test.workOnDisk: keep ~/work on the guest's disk instead (for comparison; nothing is saved)
-    commands: { "api-bridge": apiBridge({ upstream: API, getKey: () => key, log: onBridge, ...(test.fetchImpl ? { fetchImpl: test.fetchImpl } : test.mock ? { fetchImpl: mockApi() } : {}) }) },
+    commands: { "api-bridge": apiBridge({ upstream: API, gateway: isGateway(API), getKey: () => key, log: onBridge, ...(test.fetchImpl ? { fetchImpl: test.fetchImpl } : test.mock ? { fetchImpl: mockApi() } : {}) }) },
     log,
     ...test.kernel,
   });

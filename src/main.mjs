@@ -4,6 +4,7 @@
 //      shell on the right, a status bar below.
 // Linux runs in a Web Worker (machine.mjs, worker.mjs). The guest has no network; only Claude Code's API calls are
 // forwarded, by bridge.mjs, to fetch(). The real key stays on this side and is never given to the guest.
+import { apiHost, isGateway } from "./api.mjs";
 import { FileIndex, sizeText } from "./files.mjs";
 import { tokenize } from "./highlight.mjs";
 import { fileIcon } from "./icons.mjs";
@@ -522,7 +523,7 @@ started.catch((err) => {
 
 // ---- The key screen ----
 const message = (text, cls = "") => { $("msg").textContent = text; $("msg").className = cls; };
-const verify = (key) => (ASSUME_KEY_OK ? Promise.resolve({ state: "ok", detail: "" }) : verifyKey(key, { api: API, online: () => navigator.onLine }));
+const verify = (key) => (ASSUME_KEY_OK ? Promise.resolve({ state: "ok", detail: "" }) : verifyKey(key, { api: API, gateway: isGateway(API), online: () => navigator.onLine }));
 
 // The key is settled: save it (if the box is checked) or forget a saved one, remove the key screen and reveal the work screen.
 async function begin(key) {
@@ -561,7 +562,7 @@ $("key-form").addEventListener("submit", async (e) => {
   $("key").select();
   if (state === "invalid") return message("This key was rejected. Check it and try again.", "warn");
   // No response: show the reason as is, and leave a way to continue without the check
-  message(`No response from api.anthropic.com (${detail}). Check your network and try again.`, "warn");
+  message(`No response from ${apiHost(API)} (${detail}). Check your network and try again.`, "warn");
   $("skip").hidden = false;
 });
 $("skip").addEventListener("click", () => { const key = cleanKey($("key").value); if (!keyProblem(key)) begin(key); });
@@ -606,6 +607,6 @@ if (params.get("selftest")) {
     terms: { claude: claudeTerm.term, shell: shellTerm.term },
     get machine() { return machine; }, get claude() { return claude; }, get shell() { return shell; },
     get viewing() { return viewing; },
-    upload, openFile, closeViewer, TEST,
+    upload, openFile, closeViewer, TEST, api: API,
   });
 }

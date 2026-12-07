@@ -148,6 +148,29 @@ export async function runSelftest(suite, app) {
       check("the status bar flags the failed call", $("st-api").classList.contains("warn") && /API 401/.test($("st-api").textContent), $("st-api").textContent);
     }
 
+    else if (suite === "gateway") { // a page built for a gateway (API_URL=...), with scripts/fake-gateway.mjs as the gateway; ?key= is its key
+      const host = new URL(app.api).host;
+      check("the page was built for a gateway", app.api !== "https://api.anthropic.com" && !app.TEST.mock, app.api);
+      check("the key screen says where the key goes, and nowhere names another place", $("key-hint").textContent.includes(`sent only to ${host}.`) && document.querySelector('label[for="key"]').textContent === "API key" && !/anthropic\.com/.test($("gate").textContent), `${document.querySelector('label[for="key"]').textContent} | ${$("key-hint").textContent}`);
+      $("key").value = "sk-not-the-key"; $("remember").checked = false; $("key-form").requestSubmit();
+      check("a key the gateway does not know keeps the key screen", await waitFor(() => /rejected/.test($("msg").textContent), 8000) && visible("gate"), $("msg").textContent);
+      check("Claude Code is ready", Number.isFinite(await ready()));
+      $("key").value = app.params.get("key"); $("key-form").requestSubmit();
+      check("the gateway's key is accepted", await waitFor(() => !visible("gate"), 10000), $("msg").textContent);
+      const from = out.claude.length, calls = app.bridgeLog.length;
+      app.claude.write("say pong"); await sleep(300); app.claude.write("\r");
+      const reply = await until("claude", /END-OF-MOCK-\d+/, 60000, from);
+      const made = app.bridgeLog.slice(calls);
+      check("a prompt is answered through the gateway", Number.isFinite(reply) && made.some((e) => e.status === 200 && e.path.startsWith("/v1/messages")), made.map((e) => `${e.method} ${e.path.split("?")[0]} ${e.status}`).join(", "));
+      const seen = await (await fetch(`${app.api}/_seen`)).json(); // what the stand-in gateway was sent
+      const messages = seen.filter((r) => r.path.startsWith("/v1/messages"));
+      check("the gateway got Claude Code's requests under the address the page was built with", messages.length > 0 && messages.every((r) => r.accepted && r.version), JSON.stringify(messages[0] ?? null));
+      // (Claude Code itself sends the header that declares a browser; the page's own check of the key must not add it.)
+      const checks = seen.filter((r) => r.path.startsWith("/v1/models"));
+      check("the key went as a bearer token, never in Anthropic's own header", seen.length >= 3 && seen.every((r) => r.authorization === "Bearer" && !r.xApiKey) && checks.length === 2 && checks.every((r) => !r.browserHeader) && seen.filter((r) => !r.accepted).length === 1, JSON.stringify(seen.map((r) => [r.path.split("?")[0], r.authorization, r.accepted, r.xApiKey, r.browserHeader])));
+      check("the work screen names the gateway", document.querySelector(".chip.gateway")?.textContent === host && $("st-api").dataset.tip.includes(host) && /API 200 in/.test($("st-api").textContent), `${document.querySelector(".chip.gateway")?.textContent} | ${$("st-api").textContent}`);
+    }
+
     else if (suite === "layout") {
       await app.started; await start();
       const width = (id) => $(id).getBoundingClientRect().width, height = (id) => $(id).getBoundingClientRect().height;
