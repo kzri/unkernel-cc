@@ -50,7 +50,7 @@ npm run test:e2e     # opens the built HTML in headless Chrome and exercises the
 node scripts/e2e.mjs live    # the real API with a fake key: expects a 401 (needs a network)
 ```
 
-`npm run bench`, `bench:startup`, `bench:idle` and `bench:page` take the measurements recorded in [docs/performance.md](docs/performance.md).
+`npm run bench`, `bench:startup`, `bench:idle`, `bench:tools` and `bench:page` take the measurements recorded in [docs/performance.md](docs/performance.md).
 
 ## Notes
 

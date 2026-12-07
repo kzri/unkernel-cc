@@ -16,6 +16,7 @@
     "bench": "node --experimental-wasm-jspi bench/session.mjs",
     "bench:startup": "node --experimental-wasm-jspi bench/startup.mjs",
     "bench:idle": "node --experimental-wasm-jspi bench/idle.mjs",
+    "bench:tools": "node --experimental-wasm-jspi bench/tools.mjs",
     "bench:page": "MEMORY=1 node scripts/e2e.mjs perf"
   },
   "dependencies": {

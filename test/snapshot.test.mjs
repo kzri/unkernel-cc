@@ -101,6 +101,7 @@ test("the built snapshot is resumed: Claude Code is there at once and takes inpu
   assert.ok(await eventually(() => /zq/.test(text.slice(from))), "typed keys are echoed by the resumed Claude Code");
   assert.equal(await machine.exec("pwd"), "/home/user/work");
   assert.equal(await machine.exec("id -un", { user: "root" }), "root");
+  assert.equal(await machine.exec("cat /proc/sys/kernel/randomize_va_space"), "0", "the snapshot carries the kernel settings made at boot");
   // The snapshot holds one Claude Code. Once that has exited, the next one is started.
   claude.kill();
   assert.ok(await eventually(() => ended), "it exits when asked");

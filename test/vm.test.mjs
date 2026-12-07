@@ -61,6 +61,15 @@ test("the guest has no network, only loopback", async () => {
   assert.equal(await machine.exec("ip -o addr | awk '{print $2}' | sort -u | tr '\\n' ' '"), "lo");
 });
 
+// unkernel finds the code it has translated by address, so the machine turns address-space randomisation off:
+// with it, the stack, the heap and the libraries of a program move on every start.
+test("a program gets the same addresses every time it starts", async () => {
+  const layout = "/bin/busybox cat /proc/self/maps";
+  const first = await machine.exec(layout);
+  assert.match(first, /\[stack\]/);
+  assert.equal(await machine.exec(layout), first);
+});
+
 test("changes made in the guest are reported: create, write, mode, link", async () => {
   const from = batches.length;
   await machine.exec("mkdir -p a/b && printf hello > a/b/f.txt && chmod 600 a/b/f.txt && ln -s a/b/f.txt l");
