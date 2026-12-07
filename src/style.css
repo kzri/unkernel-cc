@@ -269,7 +269,7 @@ body.resizing-x .term, body.resizing-y .term { pointer-events: none; }
 .overlay.quiet p { display: flex; align-items: center; gap: 10px; }
 .spinner { width: 15px; height: 15px; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--gold-2); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.card.dialog { --fill: linear-gradient(180deg, #171e30, #0d111a); } /* over text: nothing shows through */
+.card.dialog, .pop { --fill: linear-gradient(180deg, #171e30, #0d111a); } /* over text: nothing shows through */
 .card.dialog { display: flex; align-items: center; gap: 16px; margin: 16px; padding: 18px 20px; border-radius: 14px; }
 .dialog-title { font-weight: 600; }
 .dialog-sub { margin-top: 1px; color: var(--muted); font-size: 12.5px; }
@@ -300,6 +300,14 @@ body.resizing-x .term, body.resizing-y .term { pointer-events: none; }
 .pill[data-state="ended"] .dot, .pill[data-state="error"] .dot { background: var(--danger); box-shadow: 0 0 0 3px rgb(244 118 112 / .16); }
 @keyframes pulse { 50% { opacity: .35; } }
 
+/* The card that opens under the bar (Good to know) */
+.pop { position: absolute; z-index: 30; top: calc(100% + 8px); right: 10px; width: min(380px, calc(100vw - 20px)); padding: 18px 20px 16px; white-space: normal; border-radius: 14px; animation: rise .22s ease both; }
+.pop dl { display: grid; grid-template-columns: auto 1fr; gap: 10px 16px; margin: 14px 0 0; font-size: 12.5px; }
+.pop dt { color: var(--text); font-weight: 600; white-space: nowrap; }
+.pop dd { margin: 0; color: var(--muted); }
+kbd { display: inline-block; min-width: 20px; padding: 1px 6px; border-radius: 5px; border: 1px solid var(--line-3); border-bottom-width: 2px; background: rgb(150 170 210 / .08); font: 600 11px var(--sans); color: var(--text); text-align: center; }
+button.tool[aria-expanded="true"] { color: var(--gold-2); background: rgb(150 170 210 / .1); border-color: var(--line); }
+
 /* The tooltip: one for the whole page, placed by src/tooltip.mjs */
 .tip { position: fixed; z-index: 60; max-width: 300px; padding: 6px 10px; border-radius: 8px; background: #1a2234; border: 1px solid var(--line-3); color: var(--text); font-size: 11.5px; line-height: 1.45; white-space: normal; box-shadow: 0 12px 32px -8px rgb(0 0 0 / .75); pointer-events: none; opacity: 0; transform: translateY(2px); transition: opacity .12s, transform .12s; }
 .tip.on { opacity: 1; transform: none; }
@@ -307,7 +315,7 @@ body.resizing-x .term, body.resizing-y .term { pointer-events: none; }
 /* With the system's own colours forced on the page, an icon keeps its shape */
 @media (forced-colors: active) { .i, .row.dir .twist, #status .item[data-icon]::before { forced-color-adjust: none; background: CanvasText; } }
 @media (prefers-reduced-motion: reduce) {
-  .pill .dot, .spinner, .row.fresh, .steps .pip, .gate-bg .glow, .busy::before, .gate-brand, .gate-hero > *, .assure li, #key-form, .system, .facts span, button.primary::after { animation: none !important; }
+  .pill .dot, .spinner, .row.fresh, .steps .pip, .gate-bg .glow, .busy::before, .gate-brand, .gate-hero > *, .assure li, #key-form, .system, .facts span, .pop, button.primary::after { animation: none !important; }
   .progress i, #gate, .tip, button.big .i { transition: none; }
 }
 

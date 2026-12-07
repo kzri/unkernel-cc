@@ -169,6 +169,12 @@ export async function runSelftest(suite, app) {
       check("that is remembered too", JSON.parse(localStorage.getItem("unkernel-cc:layout") ?? "{}").sideHidden === true);
       $("side-toggle").click(); await sleep(400);
       check("Show panel brings the files and the shell back", visible("side") && app.terms.claude.cols === wide && app.terms.shell.cols > 10, `${app.terms.claude.cols} columns, shell ${app.terms.shell.cols}`);
+      $("help").click(); await sleep(100);
+      check("the tips open under the top bar", visible("help-pop") && $("help").getAttribute("aria-expanded") === "true" && /drag/.test($("help-pop").textContent));
+      $("term").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); await sleep(50);
+      check("a press anywhere else closes them", !visible("help-pop") && $("help").getAttribute("aria-expanded") === "false");
+      $("help").click(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await sleep(50);
+      check("so does Escape", !visible("help-pop"));
       $("upload").dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })); await sleep(700);
       const tip = document.querySelector(".tip");
       const inView = (el) => { const b = el.getBoundingClientRect(); return b.left >= 0 && b.top >= 0 && b.right <= innerWidth && b.bottom <= innerHeight && b.width > 0; };

@@ -590,6 +590,15 @@ window.addEventListener("beforeunload", (e) => {
 });
 renderStatus();
 tooltips();
+// Good to know: a card under the bar, closed by a press anywhere else or Escape.
+{
+  const pop = $("help-pop"), button = $("help");
+  $("help-select").textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌥ Option" : "Shift";
+  const show = (open) => { pop.hidden = !open; button.setAttribute("aria-expanded", String(open)); };
+  button.addEventListener("click", () => show(pop.hidden));
+  document.addEventListener("pointerdown", (e) => { if (!pop.hidden && !pop.contains(e.target) && !button.contains(e.target)) show(false); }, true);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !pop.hidden) { show(false); button.focus(); } });
+}
 
 // ---- ?selftest=<suite>: automated checks, run by scripts/e2e.mjs ----
 if (params.get("selftest")) {

@@ -83,9 +83,21 @@
     <span class="chip" data-tip="The Linux guest has no network. Only Claude Code's API calls leave this page, straight to api.anthropic.com."><i class="i i-shield"></i>Sandboxed</span>
     <span class="chip" data-tip="The API key is kept on the page side and is never given to the guest."><i class="i i-lock"></i>Key protected</span>
     <span class="sep" aria-hidden="true"></span>
+    <button id="help" class="tool" aria-expanded="false" aria-controls="help-pop" data-tip="Good to know"><i class="i i-info"></i><span class="label sr">Tips</span></button>
     <button id="side-toggle" class="tool" aria-pressed="true" aria-controls="side" data-tip="Show or hide the files and the shell"><i class="i i-panel"></i><span class="label sr">Hide panel</span></button>
     <button id="forget" class="ghost with-icon" data-tip="Forget the saved key and return to the key screen"><i class="i i-logout"></i><span>Sign out</span></button>
     <i class="busy" aria-hidden="true"></i>
+    <div id="help-pop" class="pop card" role="dialog" aria-label="Good to know" hidden>
+      <p class="eyebrow">Good to know</p>
+      <dl>
+        <dt><kbd id="help-select">Shift</kbd> + drag</dt><dd>Selects text in a terminal, also while a program there uses the mouse.</dd>
+        <dt>Drop files</dt><dd>On a panel, to upload them into ~/work. Dropped on Claude Code, their paths go into the prompt.</dd>
+        <dt>Links</dt><dd>A click opens them in a new tab. The status bar shows where they lead.</dd>
+        <dt>Dividers</dt><dd>Drag them, or focus one and use the arrow keys. A double-click resets it.</dd>
+        <dt>Hidden tab</dt><dd>Claude Code is paused while it is idle and the tab is hidden. Work in progress goes on.</dd>
+        <dt>Closing the tab</dt><dd>Ends the conversation. The files in ~/work stay.</dd>
+      </dl>
+    </div>
   </header>
   <main id="panes">
     <section id="claude-pane" class="pane" aria-label="Claude Code">
