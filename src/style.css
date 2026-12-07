@@ -111,6 +111,7 @@ body.resizing-x .term, body.resizing-y .term { pointer-events: none; }
 /* Status bar */
 #status { flex: none; display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 6px 0 8px; background: var(--surface); border-top: 1px solid var(--line); font-size: 12px; white-space: nowrap; overflow: hidden; }
 #status .item { padding: 0 8px; color: var(--muted); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
+#status .item.note { color: var(--text); }
 #status .item.warn { color: var(--warn); }
 #status .item:empty { display: none; }
 #status button { font-size: 12px; padding: 1px 8px; }

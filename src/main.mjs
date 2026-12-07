@@ -9,6 +9,7 @@ import { cleanKey, keyProblem, verifyKey } from "./key.mjs";
 import { splitter } from "./layout.mjs";
 import { unpackParts } from "./loader.mjs";
 import { startMachine } from "./machine.mjs";
+import { tabTitle } from "./osc.mjs";
 import { runSelftest } from "./selftest.mjs";
 import { savedKey, savedLayout, WorkStore } from "./store.mjs";
 import { createTerminal } from "./terminal.mjs";
@@ -33,7 +34,8 @@ const PAUSE_AFTER = params.has("pauseAfter") ? Number(params.get("pauseAfter")) 
 const timeline = { scriptStart: performance.now() };       // ms since navigation start, for measurements
 
 // ---- Status bar and startup progress ----
-const status = { phase: "starting", detail: "Unpacking", inflight: 0, requests: 0, last: null, save: "saved", paused: false };
+// note: a short message that goes away by itself; link: the address under the pointer, shown while it is there
+const status = { phase: "starting", detail: "Unpacking", inflight: 0, requests: 0, last: null, save: "saved", paused: false, note: null, link: null };
 const index = new FileIndex();
 let statusFrame = 0;
 const renderStatusSoon = () => { statusFrame ||= requestAnimationFrame(renderStatus); };
@@ -53,6 +55,15 @@ function renderStatus() {
   const files = index.fileCount;
   $("st-files").textContent = `${files} file${files === 1 ? "" : "s"}${files ? ` · ${sizeText(index.totalBytes)}` : ""} · ${{ saving: "Saving…", saved: "Saved", failed: "Not saved" }[status.save]}`;
   $("st-files").classList.toggle("warn", status.save === "failed");
+  $("st-note").textContent = status.link ? `Open ${status.link}` : status.note?.text ?? "";
+  $("st-note").classList.toggle("warn", !status.link && !!status.note?.warn);
+}
+let noteTimer = 0;
+function note(text, { warn = false, ms = 4000 } = {}) {
+  status.note = { text, warn };
+  clearTimeout(noteTimer);
+  noteTimer = setTimeout(() => { status.note = null; renderStatusSoon(); }, ms);
+  renderStatusSoon();
 }
 function setBoot(text, percent, cls = "") { // the progress line on the key screen
   $("boot").textContent = text;
@@ -63,6 +74,31 @@ function setBoot(text, percent, cls = "") { // the progress line on the key scre
 function setPhase(phase, detail = "") {
   status.phase = phase; status.detail = detail;
   renderStatusSoon();
+}
+
+// ---- The clipboard ----
+// Used for what a program in a terminal asks to copy (Claude Code, when text is selected with the mouse) and for
+// the Copy button of the file viewer. The outcome is always shown, so that nothing is copied unnoticed.
+async function copy(text) {
+  let ok = false;
+  try {
+    await navigator.clipboard.writeText(text);
+    ok = true;
+  } catch { // not allowed here (no focus, no permission): the older way, which works inside a click or key press
+    const active = document.activeElement;
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.cssText = "position:fixed;left:-9999px;top:0";
+    document.body.append(area);
+    area.select();
+    try { ok = document.execCommand("copy"); } catch { /* not allowed either */ }
+    area.remove();
+    active?.focus?.();
+  }
+  const count = [...text].length;
+  if (ok) note(`Copied ${count.toLocaleString("en")} character${count === 1 ? "" : "s"}`);
+  else note("The browser did not allow copying. Click the page and try again.", { warn: true, ms: 6000 });
+  return ok;
 }
 
 // ---- API calls reported by the bridge ----
@@ -193,8 +229,15 @@ pane.addEventListener("drop", async (e) => {
 });
 
 // ---- Terminals: Claude Code on the left, a shell at the bottom right. Both are open from the start, under the key screen ----
-const claudeTerm = createTerminal($("term"), { fontSize: 13, scrollback: 10000 });
-const shellTerm = createTerminal($("shell"), { fontSize: 12 });
+const onLink = (url) => { status.link = url; renderStatusSoon(); };
+const claudeTerm = createTerminal($("term"), {
+  fontSize: 13, scrollback: 10000, onCopy: copy, onLink,
+  // Claude Code names the window after what it is doing, with a mark in front that moves while it works.
+  onTitle(title) {
+    document.title = tabTitle(title);
+  },
+});
+const shellTerm = createTerminal($("shell"), { fontSize: 12, onCopy: copy, onLink });
 const taps = { claude: null, shell: null };                  // for tests: receive the raw output
 const activity = { windowStart: 0, windowBytes: 0, busyAt: 0 }; // when Claude Code last printed more than a trickle
 let machine = null, claude = null, shell = null, restarting = false;
@@ -202,6 +245,7 @@ let machine = null, claude = null, shell = null, restarting = false;
 async function launchClaude() {
   $("ended").hidden = true;
   claudeTerm.term.reset();
+  document.title = tabTitle("");
   setPhase("starting", "Starting Claude Code");
   $("starting").hidden = false; // until Claude Code draws something
   let quiet = 0, announced = false, drawn = 0;

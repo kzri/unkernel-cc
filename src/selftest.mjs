@@ -1,6 +1,7 @@
 // Checks that run inside the page, started with ?selftest=<suite> and driven by scripts/e2e.mjs in a headless Chrome.
 // No real key is used: suites either run against the built-in mock API (?mock=1) or send a fake key and expect a 401.
-// The result is written to #selftest-out as JSON: { suite, mode, start, checks: [{ name, ok, detail }], timings, load }.
+// The result is written to #selftest-out as JSON: { suite, mode, start, checks: [{ name, ok, detail }], timings, load },
+// and <html data-selftest="done"> says that it is there.
 
 // Screen text without styling. Spaces are sometimes drawn as cursor moves, so patterns should allow them to be missing.
 const plain = (s) => s.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[()][0-9A-B]/g, "");
@@ -24,6 +25,10 @@ export async function runSelftest(suite, app) {
   const untilReply = async (after, ms) => { const t = performance.now(); while (performance.now() - t < ms) { if (replyId() > after) return performance.now() - t; await sleep(20); } return NaN; };
   const visible = (id) => !$(id).hidden && $(id).getClientRects().length > 0;
   const waitFor = async (test, ms = 3000) => { for (const t = performance.now(); performance.now() - t < ms; await sleep(30)) if (test()) return true; return !!test(); };
+  // Stand-ins for what a test must not really do: write the clipboard, open a tab
+  const copied = [], opened = [];
+  const stubClipboard = () => { Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text) => { copied.push(text); } } }); };
+  const stubOpen = () => { window.open = (url, target, features) => { opened.push({ url, target, features }); return null; }; };
   const rows = () => [...$("tree").querySelectorAll(".row")].map((r) => r.querySelector(".name").textContent + (r.classList.contains("dir") ? "/" : ""));
   const start = async () => { $("remember").checked = false; await app.begin("selftest-fake-key"); await sleep(300); };
   const ready = async () => { await app.started; return until("claude", INPUT_SCREEN, 120000); };
@@ -50,6 +55,7 @@ export async function runSelftest(suite, app) {
       check("the trust prompt is not shown", !/trust\s*this\s*folder/.test(out.claude));
       if (start === "restored" && app.machine.mode === "worker") check("the snapshot went to the worker while the page was still loading", app.timeline.earlySent < app.timeline.scriptStart, `handed over at ${Math.round(app.timeline.earlySent)} ms, page script at ${Math.round(app.timeline.scriptStart)} ms`);
       if (start === "restored") check("a resumed Claude Code is ready as soon as it is taken over", app.timeline.claudeReady - app.timeline.launched < 100, `${Math.round(app.timeline.claudeReady - app.timeline.launched)} ms after the launch`);
+      check("the tab is named after Claude Code's window title", await waitFor(() => /Claude Code · unkernel-cc$/.test(document.title)), document.title);
       for (const t = performance.now(); performance.now() - t < 3000 && !/Ready/.test($("boot").textContent);) await sleep(50);
       check("startup progress reports Ready once the input screen is drawn", /Ready/.test($("boot").textContent), $("boot").textContent);
       check("versions are shown in the status bar", /Claude Code \d+\.\d+\.\d+ . Linux \d+\./.test($("st-version").textContent), $("st-version").textContent);
@@ -152,6 +158,40 @@ export async function runSelftest(suite, app) {
       check("the shell is reopened after exit", !!app.shell && Number.isFinite(await shellRun("echo BACK-$((1+1))", /BACK-2/)), `${out.shell.length - before} bytes since exit`);
       check("Claude Code runs alongside", Number.isFinite(await until("claude", INPUT_SCREEN, 60000)));
       localStorage.removeItem("unkernel-cc:layout");
+    }
+
+    else if (suite === "terminal") { // what a program asks of its terminal: the clipboard, links, the title
+      check("Claude Code is ready", Number.isFinite(await ready()));
+      await start(); await sleep(500);
+      stubClipboard(); stubOpen();
+      const write = (term, data) => new Promise((done) => app.terms[term].write(data, done));
+      const b64 = (text) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+      // The clipboard (OSC 52). Claude Code sends this when text is selected with the mouse.
+      await write("claude", `\x1b]52;c;${b64("héllo wörld")}\x07`); await sleep(200);
+      check("a program can set the clipboard, and the status bar says so", copied.at(-1) === "héllo wörld" && /Copied 11 characters/.test($("st-note").textContent), `${JSON.stringify(copied)}; ${$("st-note").textContent}`);
+      await write("shell", `\x1b]52;c;${b64("from the shell")}\x1b\\`); await sleep(200);
+      check("so can a program in the shell", copied.at(-1) === "from the shell");
+      const before = copied.length;
+      await write("claude", "\x1b]52;c;?\x07"); await write("claude", "\x1b]52;c;not base64!\x07"); await sleep(200);
+      check("a request to read the clipboard is not answered", copied.length === before);
+      navigator.clipboard.writeText = async () => { throw new DOMException("denied", "NotAllowedError"); };
+      document.execCommand = () => false;
+      await write("claude", `\x1b]52;c;${b64("x")}\x07`); await sleep(200);
+      check("when the browser refuses, that is said too", /did not allow copying/.test($("st-note").textContent) && $("st-note").classList.contains("warn"), $("st-note").textContent);
+      // Links (OSC 8). Claude Code marks the addresses in its output this way.
+      const links = app.terms.claude.options.linkHandler;
+      links.hover(new MouseEvent("mousemove"), "https://example.com/docs?a=1"); await sleep(100);
+      check("the status bar shows where a link leads while the pointer is on it", $("st-note").textContent === "Open https://example.com/docs?a=1", $("st-note").textContent);
+      links.activate(new MouseEvent("click"), "https://example.com/docs?a=1");
+      check("a click opens it in a new tab, cut off from this page", opened.length === 1 && opened[0].url === "https://example.com/docs?a=1" && opened[0].target === "_blank" && /noopener/.test(opened[0].features), JSON.stringify(opened));
+      links.leave(new MouseEvent("mouseout"), "https://example.com/docs?a=1"); await sleep(100);
+      check("the address goes away with the pointer", !/example\.com/.test($("st-note").textContent), $("st-note").textContent);
+      for (const uri of ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "not a url"]) links.activate(new MouseEvent("click"), uri);
+      check("only web addresses are opened", opened.length === 1, JSON.stringify(opened.slice(1)));
+      // The title (OSC 0). Claude Code names the window after the session, with a mark that moves while it works.
+      await write("claude", "\x1b]0;\u2733 Fix the login bug\x07"); await sleep(100);
+      check("the tab takes the title a program sets", document.title === "\u2733 Fix the login bug · unkernel-cc", document.title);
+      check("the terminals let Option (Shift elsewhere) select text while a program tracks the mouse", app.terms.claude.options.macOptionClickForcesSelection === true);
     }
 
     else if (suite === "files") {
@@ -312,5 +352,5 @@ export async function runSelftest(suite, app) {
   const load = { ...Object.fromEntries(performance.getEntriesByType("paint").map((e) => [e.name, e.startTime])), domInteractive: nav?.domInteractive, ...app.timeline };
   const round = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === "number" ? Math.round(v) : v]));
   $("selftest-out").textContent = JSON.stringify({ suite, mode: app.machine?.mode, start: app.machine?.info.start, checks, timings: round(timings), load: round(load) });
-  document.title = "DONE";
+  document.documentElement.dataset.selftest = "done";
 }

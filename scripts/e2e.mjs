@@ -31,10 +31,11 @@ const SUITES = {
   late: [`selftest=gate&${offline}&early=0`],         // without starting the worker while the page loads
   gate: [`selftest=gate&${offline}&fill=1`],
   demo: [`selftest=demo&${offline}${process.env.VIEW ? `&view=${encodeURIComponent(process.env.VIEW)}` : ""}`],
+  terminal: [`selftest=terminal&${offline}`],
   live: ["selftest=live"],
   perf: [`selftest=perf&${offline}`],
 };
-const DEFAULT = ["smoke", "layout", "files", "persist", "pause", "inline", "cold", "aged", "late"];
+const DEFAULT = ["smoke", "layout", "files", "terminal", "persist", "pause", "inline", "cold", "aged", "late"];
 
 // Open the page with `query` in a fresh browser on `profile`, wait for its self-test and return the result.
 async function load(query, profile, shot) {
@@ -67,10 +68,10 @@ async function load(query, profile, shot) {
     await send("Performance.enable");
 
     const t0 = Date.now();
-    let title = "";
-    while (Date.now() - t0 < 400_000 && title !== "DONE") { title = await evaluate("document.title"); await sleep(250); }
+    let done = false;
+    while (Date.now() - t0 < 400_000 && !done) { done = (await evaluate("document.documentElement.dataset.selftest")) === "done"; if (!done) await sleep(250); }
     const text = await evaluate("document.getElementById('selftest-out')?.textContent ?? ''");
-    const result = title === "DONE" && text ? JSON.parse(text) : { suite: query, checks: [{ name: "the page finished its self-test", ok: false, detail: `title "${title}" after ${Math.round((Date.now() - t0) / 1000)} s` }], timings: {}, load: {} };
+    const result = done && text ? JSON.parse(text) : { suite: query, checks: [{ name: "the page finished its self-test", ok: false, detail: `not finished after ${Math.round((Date.now() - t0) / 1000)} s (title "${await evaluate("document.title")}")` }], timings: {}, load: {} };
     result.seconds = (Date.now() - t0) / 1000;
 
     if (process.env.MEMORY) { // the memory of this browser's processes, and how busy the page's main thread was
