@@ -580,7 +580,6 @@ if (savedKey.get()) {
   $("go").focus();
 } else $("key").focus();
 
-$("forget").addEventListener("click", () => { savedKey.clear(); leave(); }); // back to the key screen
 // Closing or reloading the tab ends the session: the conversation is not kept, and a file still being saved would be
 // lost. Have the browser ask first when there is something to lose (not for the page's own reloads).
 window.addEventListener("beforeunload", (e) => {

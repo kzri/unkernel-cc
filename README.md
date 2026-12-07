@@ -54,7 +54,7 @@ node scripts/e2e.mjs live    # the real API with a fake key: expects a 401 (need
 
 ## Notes
 
-- A saved API key is stored unencrypted in the browser.
+- A saved API key is stored unencrypted in the browser. It stays until you start once with **Save key in this browser** unchecked; nothing on the work screen removes it.
 - Only `~/work` is kept between loads. Claude Code's own settings, history and conversations start fresh every time.
 - The page resumes a machine that was saved at build time with Claude Code already running, so every load continues that same Claude Code process (same session ID). The conversation starts empty each time. Add `?start=cold` to the URL to boot and start Claude Code instead.
 - The guest has no network. Only Claude Code's API calls leave the page, straight to `api.anthropic.com`; the key is added on the page side and is never given to the guest.

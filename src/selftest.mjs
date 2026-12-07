@@ -342,7 +342,7 @@ export async function runSelftest(suite, app) {
       check("the list shows them", rows().join(" ") === "sub/ deep/ a.txt c.txt link →", rows().join(" "));
     }
 
-    else if (suite === "reset") { // the actions that remove saved data; they reload, so the stage is kept in sessionStorage
+    else if (suite === "reset") { // removing saved data: Clear (it reloads, so the stage is kept in sessionStorage), and how a saved key goes
       await app.started; await sleep(500);
       const stage = Number(sessionStorage.getItem("stage") ?? 0);
       const log = JSON.parse(sessionStorage.getItem("checks") ?? "[]");
@@ -360,10 +360,7 @@ export async function runSelftest(suite, app) {
         keep("the key is still saved", app.savedKey.get() !== "" && $("key").value !== "");
         $("remember").checked = false; $("key-form").requestSubmit(); await sleep(1500);
         keep("starting with the box unchecked discards the saved key", app.savedKey.get() === "" && !visible("gate"));
-        app.savedKey.set("selftest-saved-key"); // put one back, to test Sign out
-        $("forget").click(); return; // reloads
       }
-      keep("Sign out forgets the key and returns to an empty key screen", app.savedKey.get() === "" && visible("gate") && $("key").value === "");
       checks.push(...log);
       sessionStorage.clear();
     }
