@@ -26,7 +26,7 @@ export async function loadParts() {
 export async function boot(options = {}) {
   const calls = [], done = [];
   const t0 = performance.now();
-  const machine = await createMachine(await loadParts(), {
+  const machine = await createMachine({ ...(await loadParts()) }, { // a copy: the machine drops the snapshot once it has used it
     ...options,
     onBridge: (e) => { if (e.phase === "response") calls.push({ ...e, at: performance.now() }); else if (e.phase === "done") done.push({ ...e, at: performance.now() }); },
     test: { mock: true, ...options.test },

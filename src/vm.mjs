@@ -148,9 +148,16 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
     // Claude Code runs commands in bash or zsh only; Alpine's own shell is BusyBox sh. scripts/mkdisk.mjs installs bash.
     SHELL: "/bin/bash",
     // Turn off the JIT of Claude Code's JavaScript engine. The CPU is emulated here, so a JIT that rewrites machine code
-    // while running causes more retranslation and ends up slower. Measured 2026-12-06 with the JIT on: the input screen
-    // came 0.7 s later, a key echoed in 123 ms instead of 90, and the second request started after 1.1 s instead of 0.5.
+    // while running causes more retranslation and ends up slower. Measured 2026-12-07 with the JIT on: the input screen
+    // came after 6.3 s instead of 5.4 s, the first prompt was sent after 2.2 s instead of 1.6 s, later ones after
+    // 0.52 s instead of 0.34 s.
     BUN_JSC_useJIT: "0",
+    // Turn off the timer with which Claude Code's runtime (Bun) asks for garbage collections: every second while the
+    // heap changes, which at an idle prompt ends in a full collection about every 12 s, each 0.5 to 1.5 s of emulated
+    // CPU. Collections still happen when enough has been allocated, and memory during a session is the same.
+    // Measured 2026-12-07 without the timer: input screen after 5.4 s instead of 6.6 s (cold start), a key echoed in
+    // 66 ms instead of 88, the first prompt sent after 1.5 s instead of 2.2 s, idle CPU a fifth of what it was.
+    BUN_GC_TIMER_DISABLE: "1",
     ...test.env,
   };
 

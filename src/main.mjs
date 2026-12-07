@@ -249,8 +249,8 @@ shellTerm.term.onResize(({ cols, rows }) => shell?.resize(cols, rows));
 $("again").addEventListener("click", restartClaude);
 $("restart").addEventListener("click", restartClaude);
 
-// While this tab is hidden and Claude Code is idle, pause it. Idle at its prompt it still uses about 12% of a core
-// (measured); stopped it uses none. Nothing is paused while a request is in flight or output is still coming.
+// While this tab is hidden and Claude Code is idle, pause it: then it uses no CPU at all.
+// Nothing is paused while a request is in flight or output is still coming.
 let pauseTimer = 0;
 function pauseIfIdle() {
   pauseTimer = 0;
