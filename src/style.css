@@ -250,6 +250,13 @@ body.resizing-x .term, body.resizing-y .term { pointer-events: none; }
 #viewer-text .l::before { counter-increment: line; content: counter(line); position: absolute; left: 0; width: calc(var(--digits, 2) * 1ch + 12px); text-align: right; color: var(--faint); user-select: none; }
 #viewer-text .l:hover { background: rgb(150 170 210 / .05); }
 #viewer-text .l:hover::before { color: var(--text-2); }
+/* The colours of src/highlight.mjs: comment, string, number, keyword, key, heading */
+.t-c { color: #6b7790; font-style: italic; }
+.t-s { color: #9fd8b4; }
+.t-n { color: var(--gold-2); }
+.t-k { color: #a9c1ff; }
+.t-p { color: #8fc7ee; }
+.t-h { color: var(--gold-1); font-weight: 600; }
 #viewer-text.note { padding: 18px; color: var(--muted); font-family: var(--sans); font-size: 13px; background: none; }
 #viewer-image { flex: 1; min-height: 0; display: grid; place-items: center; padding: 14px; overflow: auto; }
 #viewer-image img { max-width: 100%; max-height: 100%; border-radius: 6px; border: 1px solid var(--line); background: repeating-conic-gradient(#161d2d 0 25%, #0f1420 0 50%) 0 0 / 16px 16px; }

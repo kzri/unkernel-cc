@@ -262,7 +262,7 @@ export async function runSelftest(suite, app) {
       check("each row has an icon for what it is", kinds.join(" ") === "folder-open file-text:text folder-open file-code:code" && getComputedStyle($("tree").querySelector(".fi")).maskImage.includes("svg"), kinds.join(" "));
       check("the status bar counts files and reports them saved", /^2 files . \d+ B . Saved$/.test($("st-files").textContent), $("st-files").textContent);
       [...$("tree").querySelectorAll(".row")].find((r) => r.dataset.path === "/src/main.py").click(); await sleep(500);
-      check("the head of the view says what kind of file it is and how long", $("viewer-size").textContent === "1 line · 11 B" && $("viewer-icon").dataset.kind === "code", $("viewer-size").textContent);
+      check("code is shown in colour, and the head says how long the file is", $("viewer-text").querySelector(".t-n")?.textContent === "6" && getComputedStyle($("viewer-text").querySelector(".t-n")).color !== getComputedStyle($("viewer-text")).color && $("viewer-size").textContent === "1 line · 11 B" && $("viewer-icon").dataset.kind === "code", `${$("viewer-text").innerHTML} | ${$("viewer-size").textContent}`);
       check("clicking a file shows its contents, one numbered line each", visible("viewer") && viewerLines().join("|") === "print(6*7)" && $("viewer-name").textContent === "src/main.py" && getComputedStyle($("viewer-text").querySelector(".l"), "::before").content.includes("counter"), JSON.stringify(viewerLines()));
       await shellRun("echo 'print(1)' >> src/main.py && echo done-1b", /done-1b/);
       check("the open file follows changes made in Linux", await waitFor(() => viewerLines().join("|") === "print(6*7)|print(1)"), JSON.stringify(viewerLines()));

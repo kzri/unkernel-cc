@@ -5,6 +5,7 @@
 // Linux runs in a Web Worker (machine.mjs, worker.mjs). The guest has no network; only Claude Code's API calls are
 // forwarded, by bridge.mjs, to fetch(). The real key stays on this side and is never given to the guest.
 import { FileIndex, sizeText } from "./files.mjs";
+import { tokenize } from "./highlight.mjs";
 import { fileIcon } from "./icons.mjs";
 import { cleanKey, keyProblem, verifyKey } from "./key.mjs";
 import { splitter } from "./layout.mjs";
@@ -254,7 +255,15 @@ function showFile(path, bytes) {
     if (lines.length > 1 && lines.at(-1) === "") lines.pop(); // a final newline does not start another line
     lineCount = lines.length;
     box.style.setProperty("--digits", String(String(lines.length).length));
-    box.replaceChildren(...lines.map((line) => { const el = document.createElement("div"); el.className = "l"; el.textContent = line; return el; }));
+    const coloured = tokenize(viewing.text, path); // per line: [class, text] pieces; null when the file is shown plain
+    box.replaceChildren(...lines.map((line, n) => {
+      const el = document.createElement("div");
+      el.className = "l";
+      const pieces = coloured?.[n];
+      if (!pieces?.some(([cls]) => cls)) el.textContent = line;
+      else el.append(...pieces.map(([cls, text]) => { if (!cls) return text; const span = document.createElement("span"); span.className = `t-${cls}`; span.textContent = text; return span; }));
+      return el;
+    }));
   } else {
     box.textContent = `This file can't be shown here (${bytes.byteLength > MAX_TEXT ? "it is too large" : "it is not text"}). Use Download to save it.`;
   }
