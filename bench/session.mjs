@@ -1,15 +1,18 @@
 // Measures one Claude Code session on the machine the page uses, with the mock API (no key, no network).
 //   node --experimental-wasm-jspi bench/session.mjs [label] ['{"ENV":"value"}'] [runs]
-// Reports, per run: boot, time to the input screen, key echo, time to first text and to the end of a streamed reply.
+// Reports, per run: boot (or resuming the snapshot), time to the input screen, key echo, time to first text and to
+// the end of a streamed reply. COLD=1 leaves the snapshot out.
 import { boot, median, sleep, startClaude } from "./lib.mjs";
 
 const [label = "baseline", envJson = "{}", runs = "2", testJson = "{}"] = process.argv.slice(2);
 const env = JSON.parse(envJson);
 const extra = JSON.parse(testJson); // more machine test options, e.g. {"batchMs":50}
 const results = [];
+let started = "";
 for (let run = 0; run < Number(runs); run++) {
   const { machine, calls, done, bootMs } = await boot({ test: { env, ...extra } });
   const c = await startClaude(machine);
+  started = machine.info.start;
   const m = { bootMs };
   m.toInput = (await c.until(/auto\s*mode\s*on/, 120000)) + 0;                 // spawn -> input screen
   await sleep(2500);                                                            // let startup work settle
@@ -47,6 +50,6 @@ for (let run = 0; run < Number(runs); run++) {
 }
 const keys = Object.keys(results[0]);
 const fmt = (k, v) => (k.endsWith("Ms") || /^lagMs/.test(k) ? `${v.toFixed(0)} ms` : k === "outputKB" ? `${v.toFixed(0)} KB` : `${(v / 1000).toFixed(2)} s`);
-console.log(`${label}${Object.keys(env).length ? " " + JSON.stringify(env) : ""}`);
+console.log(`${label}${Object.keys(env).length ? " " + JSON.stringify(env) : ""} (${started})`);
 for (const k of keys) console.log(`  ${k.padEnd(13)} ${results.map((r) => fmt(k, r[k]).padStart(9)).join(" ")}   median ${fmt(k, median(results.map((r) => r[k])))}`);
 process.exit(0);

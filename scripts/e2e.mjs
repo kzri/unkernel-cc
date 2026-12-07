@@ -26,12 +26,13 @@ const SUITES = {
   persist: [`selftest=persist1&${offline}`, `selftest=persist2&${offline}`, `selftest=reset&${offline}`],
   pause: [`selftest=pause&${offline}&pauseAfter=600`],
   inline: [`selftest=smoke&${offline}&mode=inline`], // the fallback without a Worker
+  cold: [`selftest=smoke&${offline}&start=cold`],    // without the snapshot: boot Linux and start Claude Code
   gate: [`selftest=gate&${offline}&fill=1`],
   demo: [`selftest=demo&${offline}${process.env.VIEW ? `&view=${encodeURIComponent(process.env.VIEW)}` : ""}`],
   live: ["selftest=live"],
   perf: [`selftest=perf&${offline}`],
 };
-const DEFAULT = ["smoke", "layout", "files", "persist", "pause", "inline"];
+const DEFAULT = ["smoke", "layout", "files", "persist", "pause", "inline", "cold"];
 
 // Open the page with `query` in a fresh browser on `profile`, wait for its self-test and return the result.
 async function load(query, profile, shot) {
@@ -107,7 +108,7 @@ for (const suite of wanted) {
     for (const [i, query] of SUITES[suite].entries()) {
       const shot = process.env.SHOT ? `${process.env.SHOT}/${suite}${SUITES[suite].length > 1 ? `-${i + 1}` : ""}.png` : null;
       const r = await load(query, profile, shot);
-      console.log(`\n${suite}${SUITES[suite].length > 1 ? ` ${i + 1}/${SUITES[suite].length}` : ""}  (${r.suite}${r.mode ? `, ${r.mode}` : ""}, ${r.seconds.toFixed(1)} s)`);
+      console.log(`\n${suite}${SUITES[suite].length > 1 ? ` ${i + 1}/${SUITES[suite].length}` : ""}  (${r.suite}${r.mode ? `, ${r.mode}` : ""}${r.start ? `, ${r.start}` : ""}, ${r.seconds.toFixed(1)} s)`);
       for (const c of r.checks) {
         c.ok ? passed++ : failed++;
         console.log(`  ${c.ok ? "✔" : "✖"} ${c.name}${c.detail && (!c.ok || process.env.VERBOSE) ? `\n      ${String(c.detail).replace(/\n/g, "\n      ")}` : ""}`);

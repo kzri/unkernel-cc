@@ -1,6 +1,7 @@
-// Takes the embedded parts (kernel, Alpine image, Claude Code disk) out of the page.
+// Takes the embedded parts (kernel, Alpine image, Claude Code disk, and the snapshot if the build has one) out of the page.
 // Each is a <script type="application/octet-stream" id="..."> holding base64. The kernel and Alpine are gzipped;
-// the disk is stored packed (lazy-disk.mjs) and is unpacked piece by piece later, as the guest reads it.
+// the disk is stored packed (lazy-disk.mjs) and is unpacked piece by piece later, as the guest reads it;
+// the snapshot stays packed until the machine is resumed from it (vm.mjs), off the page thread.
 
 const decode = async (text) => (Uint8Array.fromBase64
   ? Uint8Array.fromBase64(text)                                                             // native and fast: about 0.1 s for 250 MB
@@ -16,6 +17,9 @@ async function take(doc, id) {
 }
 
 export async function unpackParts(doc = document) {
-  const [kernel, distro, disk] = await Promise.all([take(doc, "kernel").then(gunzip), take(doc, "distro").then(gunzip), take(doc, "disk")]);
-  return { kernel, distro, disk };
+  const [kernel, distro, disk, snapshot] = await Promise.all([
+    take(doc, "kernel").then(gunzip), take(doc, "distro").then(gunzip), take(doc, "disk"),
+    doc.getElementById("snapshot") ? take(doc, "snapshot") : null,
+  ]);
+  return { kernel, distro, disk, ...(snapshot ? { snapshot } : {}) };
 }

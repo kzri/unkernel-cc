@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
+import { fetchDistro } from "unkernel";
+import { LazyDisk, buildImage, parseImage } from "../src/lazy-disk.mjs";
+import { DEVICE_ATTRIBUTES_QUERY, packSnapshot, terminalPrelude, unpackSnapshot } from "../src/snapshot.mjs";
+import { createMachine, diskIdentity } from "../src/vm.mjs";
+
+after(() => { setTimeout(() => process.exit(0), 100).unref(); }); // a kernel keeps the process alive otherwise
+const enc = new TextEncoder(), dec = new TextDecoder();
+const bytes = (n, seed = 1) => Uint8Array.from({ length: n }, (_, i) => (i * 31 + seed * 7) & 255);
+
+test("a container round-trips: header, prelude and state", async () => {
+  const state = bytes(100_000), prelude = enc.encode("screen");
+  const packed = await packSnapshot({ meta: { buildId: "abc", cols: 120, rows: 40 }, prelude, state, segmentLength: 30_000 });
+  const back = unpackSnapshot(packed);
+  assert.deepEqual([back.buildId, back.cols, back.rows], ["abc", 120, 40]);
+  assert.equal(dec.decode(back.prelude), "screen");
+  assert.equal(back.segmentSizes.length, 4); // 100 000 bytes in segments of 30 000
+  assert.deepEqual(await back.readState(), state);
+});
+
+test("the state is inflated one segment at a time", async () => {
+  const state = bytes(64_000, 3);
+  const sizes = [];
+  const back = unpackSnapshot(await packSnapshot({ meta: {}, prelude: new Uint8Array(0), state, segmentLength: 16_000 }));
+  const { gunzipSync } = await import("node:zlib");
+  assert.deepEqual(await back.readState({ inflate: async (b) => { const out = new Uint8Array(gunzipSync(b)); sizes.push(out.length); return out; } }), state);
+  assert.deepEqual(sizes, [16_000, 16_000, 16_000, 16_000]);
+});
+
+test("the build's own deflate is used when given", async () => {
+  const state = bytes(50_000, 5);
+  const packed = await packSnapshot({ meta: {}, prelude: new Uint8Array(0), state, deflate: async (b) => new Uint8Array(gzipSync(b, { level: 9 })) });
+  assert.deepEqual(await unpackSnapshot(packed).readState(), state);
+});
+
+test("a damaged container is refused", async () => {
+  const packed = await packSnapshot({ meta: {}, prelude: enc.encode("p"), state: bytes(5000) });
+  assert.throws(() => unpackSnapshot(packed.subarray(0, packed.length - 10)), /cut short/);
+  assert.throws(() => unpackSnapshot(Uint8Array.from([...packed, 0])), /describes/);
+  assert.throws(() => unpackSnapshot(enc.encode("UKCCSNP1 an older one")), /bad magic/);
+  assert.throws(() => unpackSnapshot(new Uint8Array(4)), /bad magic/);
+  const other = unpackSnapshot(await packSnapshot({ meta: {}, prelude: new Uint8Array(0), state: bytes(5000) }));
+  await assert.rejects(other.readState({ inflate: async () => new Uint8Array(10) }), /damaged/);
+});
+
+test("the terminal prelude keeps the screen and the modes but drops the questions", () => {
+  const E = "\x1b";
+  const out = [`${E}[?1049h${E}[?2004h${E}[>0q${E}[?u`, `${E}]7501;?\x07${E}[c`, `${E}[2J${E}[1;1Hhello ${E}[38;5;2mworld${E}[0m${E}[?25l`].map((s) => enc.encode(s));
+  const prelude = dec.decode(terminalPrelude(out));
+  assert.equal(prelude, `${E}[?1049h${E}[?2004h${E}[2J${E}[1;1Hhello ${E}[38;5;2mworld${E}[0m${E}[?25l`);
+  assert.ok(!prelude.includes(DEVICE_ATTRIBUTES_QUERY));
+});
+
+test("the terminal prelude passes other bytes through unchanged", () => {
+  const all = Uint8Array.from({ length: 256 }, (_, i) => i).filter((b) => b !== 0x1b);
+  assert.deepEqual(terminalPrelude([all.subarray(0, 100), all.subarray(100)]), all);
+});
+
+test("a lazy disk names its content for snapshots, and a write makes it another generation", async () => {
+  const image = parseImage(await buildImage({ size: 16 * 4096, blocks: [[1, bytes(4096)]], meta: { buildId: "b1" } }));
+  assert.throws(() => new LazyDisk(image).snapshotState(), /no identity/);
+  const disk = new LazyDisk(image, { identity: diskIdentity(image.buildId) });
+  assert.deepEqual(disk.snapshotState(), { name: "lazy disk", identity: "unkernel-cc:disk:b1", gen: 1 });
+  await disk.write(0, [bytes(4096, 2)]);
+  await disk.write(4096, [bytes(4096, 2)]);
+  assert.equal(disk.snapshotState().gen, 2);          // however many writes: the content differs from the image
+  assert.equal(disk.snapshotSeal().state.gen, 2);
+  await disk.write(0, [bytes(4096, 3)]);
+  assert.equal(disk.snapshotState().gen, 3);          // written again after a seal
+});
+
+// ---- With the real build output (npm run disk), when it is there ----
+const root = (p) => fileURLToPath(new URL(`../${p}`, import.meta.url));
+const built = existsSync(root("build/disk.bin")) && existsSync(root("build/snapshot.bin"));
+const parts = async (change = (s) => s) => ({
+  kernel: new Uint8Array(readFileSync(root("node_modules/unkernel/dist/unkernel.wasm"))),
+  distro: new Uint8Array(readFileSync(await fetchDistro("alpine"))),
+  disk: new Uint8Array(readFileSync(root("build/disk.bin"))),
+  snapshot: change(new Uint8Array(readFileSync(root("build/snapshot.bin")))),
+});
+const plain = (s) => s.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[()][0-9A-B]/g, "");
+const eventually = async (probe, ms = 20000) => { for (const t = Date.now(); Date.now() - t < ms; await new Promise((r) => setTimeout(r, 20))) if (probe()) return true; return false; };
+
+test("the built snapshot is resumed: Claude Code is there at once and takes input", { skip: !built && "run npm run disk first" }, async () => {
+  const machine = await createMachine(await parts(), { test: { mock: true } });
+  assert.deepEqual([machine.info.start, machine.info.note], ["restored", ""]);
+  let text = "";
+  const started = performance.now();
+  const claude = await machine.spawn("claude", { cols: 100, rows: 30 }, (b) => { text += plain(dec.decode(b)); }, () => {});
+  assert.ok(/Claude\s*Code/.test(text), "the saved screen is played into the terminal at once");
+  assert.ok(performance.now() - started < 3000, "no cold start");
+  const from = text.length;
+  claude.write("zq");
+  assert.ok(await eventually(() => /zq/.test(text.slice(from))), "typed keys are echoed by the resumed Claude Code");
+  assert.equal(await machine.exec("pwd"), "/home/user/work");
+});
+
+test("a snapshot of another disk is not used: the machine boots instead", { skip: !built && "run npm run disk first" }, async () => {
+  const machine = await createMachine(await parts((snapshot) => {
+    const text = Buffer.from(snapshot.subarray(0, 400)).toString("latin1");
+    const at = text.indexOf('"buildId":"') + 11;
+    assert.ok(at > 11);
+    snapshot[at] = snapshot[at] === 0x30 ? 0x31 : 0x30; // another build id
+    return snapshot;
+  }));
+  assert.equal(machine.info.start, "booted");
+  assert.match(machine.info.note, /another disk image/);
+  assert.equal(await machine.exec("echo up"), "up");
+});
+
+test("asked to start cold, the snapshot is left alone", { skip: !built && "run npm run disk first" }, async () => {
+  const machine = await createMachine(await parts(), { test: { cold: true } });
+  assert.deepEqual([machine.info.start, machine.info.note], ["booted", ""]);
+});

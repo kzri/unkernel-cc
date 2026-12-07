@@ -1,6 +1,6 @@
 // Checks that run inside the page, started with ?selftest=<suite> and driven by scripts/e2e.mjs in a headless Chrome.
 // No real key is used: suites either run against the built-in mock API (?mock=1) or send a fake key and expect a 401.
-// The result is written to #selftest-out as JSON: { suite, checks: [{ name, ok, detail }], timings, load }.
+// The result is written to #selftest-out as JSON: { suite, mode, start, checks: [{ name, ok, detail }], timings, load }.
 
 // Screen text without styling. Spaces are sometimes drawn as cursor moves, so patterns should allow them to be missing.
 const plain = (s) => s.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[()][0-9A-B]/g, "");
@@ -42,7 +42,10 @@ export async function runSelftest(suite, app) {
       // Startup behind the key screen
       const toInput = await ready();
       timings.pageOpenToInput = performance.now() - 0;
-      check("Linux boots in a Worker and Claude Code reaches its input screen", Number.isFinite(toInput), `mode ${app.machine.mode}`);
+      check("Linux runs in a Worker and Claude Code reaches its input screen", Number.isFinite(toInput), `mode ${app.machine.mode}`);
+      const { start, note } = app.machine.info;
+      if (app.params.get("start") === "cold") check("asked to start cold: the machine boots and Claude Code is started", start === "booted", start);
+      else check("a snapshot in the build is resumed (or there is none)", note === "", `${start}; ${note}`);
       check("the trust prompt is not shown", !/trust\s*this\s*folder/.test(out.claude));
       for (const t = performance.now(); performance.now() - t < 3000 && !/Ready/.test($("boot").textContent);) await sleep(50);
       check("startup progress reports Ready once the input screen is drawn", /Ready/.test($("boot").textContent), $("boot").textContent);
@@ -302,6 +305,6 @@ export async function runSelftest(suite, app) {
   const nav = performance.getEntriesByType("navigation")[0];
   const load = { ...Object.fromEntries(performance.getEntriesByType("paint").map((e) => [e.name, e.startTime])), domInteractive: nav?.domInteractive, ...app.timeline };
   const round = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === "number" ? Math.round(v) : v]));
-  $("selftest-out").textContent = JSON.stringify({ suite, mode: app.machine?.mode, checks, timings: round(timings), load: round(load) });
+  $("selftest-out").textContent = JSON.stringify({ suite, mode: app.machine?.mode, start: app.machine?.info.start, checks, timings: round(timings), load: round(load) });
   document.title = "DONE";
 }

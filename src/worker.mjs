@@ -7,8 +7,9 @@ let machine = null;
 const procs = new Map(); // terminal id -> running program
 
 const methods = {
-  async boot({ kernel, distro, disk, files, test }) {
-    machine = await createMachine({ kernel: new Uint8Array(kernel), distro: new Uint8Array(distro), disk: new Uint8Array(disk) }, {
+  async boot({ kernel, distro, disk, snapshot, files, test }) {
+    const parts = { kernel: new Uint8Array(kernel), distro: new Uint8Array(distro), disk: new Uint8Array(disk), ...(snapshot ? { snapshot: new Uint8Array(snapshot) } : {}) };
+    machine = await createMachine(parts, {
       files, test,
       onBridge: (entry) => postMessage({ event: "bridge", entry }),
       // file contents are transferred, not copied

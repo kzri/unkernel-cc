@@ -64,11 +64,14 @@ export class LazyDisk {
   #chunks;                 // per chunk: undefined (not inflated), a Promise (being inflated) or its Uint8Array
   #overlay = new Map();    // block number -> Uint8Array(blockSize): blocks the guest has written
   #last = -1;              // position of the block found last, to make runs of consecutive blocks cheap
+  #identity; #gen = 1; #dirty = false; // for machine snapshots, see snapshotState()
   stats = { reads: 0, writes: 0, chunksInflated: 0, bytesInflated: 0, waits: 0 };
 
   // readAhead: how many following chunks to start inflating along with one that is needed. Measured on Claude Code's
   // startup, it only inflated more (129 MB at 0, 179 MB at 8) without making anything faster, so the default is 0.
-  constructor(image, { inflate = gunzip, readAhead = 0 } = {}) {
+  // identity: names the content of the image, for machine snapshots (see snapshotState()).
+  constructor(image, { inflate = gunzip, readAhead = 0, identity = null } = {}) {
+    this.#identity = identity;
     this.#image = image;
     this.#inflate = inflate;
     this.#readAhead = readAhead;
@@ -152,6 +155,7 @@ export class LazyDisk {
 
   write(off, views) {
     this.stats.writes++;
+    if (!this.#dirty) { this.#dirty = true; this.#gen++; }
     const { blockSize } = this.#image;
     let length = 0;
     for (const v of views) length += v.length;
@@ -183,5 +187,14 @@ export class LazyDisk {
       off += view.length;
     }
   }
+  // For unkernel's machine snapshots: which content this disk has. A snapshot can only be resumed on the content it
+  // was taken on, which unkernel checks by comparing this. An untouched image is generation 1 of its identity; the
+  // first write makes it another generation. (Writes live in memory only, so a snapshot taken after one could not
+  // be resumed later; this page only resumes the one made at build time.)
+  snapshotState() {
+    if (!this.#identity) throw new Error("this disk image has no identity, so it cannot be part of a snapshot");
+    return { name: "lazy disk", identity: this.#identity, gen: this.#gen };
+  }
+  snapshotSeal() { this.#dirty = false; return { state: this.snapshotState(), done: Promise.resolve() }; }
   flush() {} // nothing to make durable: writes live in memory
 }

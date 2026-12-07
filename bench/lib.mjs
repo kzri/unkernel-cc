@@ -1,5 +1,5 @@
 // Shared pieces for the Node benchmarks: boot the same machine the page uses (src/vm.mjs) and drive Claude Code on a pty.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { fetchDistro } from "unkernel";
@@ -10,12 +10,15 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Screen text without styling. Spaces are sometimes drawn as cursor moves, so patterns should allow them to be missing.
 export const plain = (s) => s.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[()][0-9A-B]/g, "");
 
+// COLD=1 leaves the snapshot out, to measure a boot and a cold start of Claude Code.
 let cached = null;
 export async function loadParts() {
+  const snapshot = root("build/snapshot.bin");
   cached ??= {
     kernel: new Uint8Array(readFileSync(root("node_modules/unkernel/dist/unkernel.wasm"))),
     distro: new Uint8Array(readFileSync(await fetchDistro("alpine"))),
     disk: new Uint8Array(readFileSync(root(process.env.DISK ?? "build/disk.bin"))), // stays packed; the machine inflates what it reads
+    ...(existsSync(snapshot) && !process.env.COLD && !process.env.DISK ? { snapshot: new Uint8Array(readFileSync(snapshot)) } : {}),
   };
   return cached;
 }

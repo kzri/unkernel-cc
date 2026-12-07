@@ -3,7 +3,8 @@
 //
 // Two markers in src/index.html are replaced:
 //  <!-- build:style -->    the xterm CSS + src/style.css
-//  <!-- build:scripts -->  the embedded data as base64 (kernel and Alpine gzipped; the Claude Code disk is packed already) and
+//  <!-- build:scripts -->  the embedded data as base64 (kernel and Alpine gzipped; the Claude Code disk and the
+//                          snapshot of the started machine, if there is one, are packed already) and
 //                          src/worker.mjs and src/main.mjs, each bundled into one script
 import { gzipSync } from "node:zlib";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
@@ -13,6 +14,7 @@ import { fetchDistro } from "unkernel/node";
 
 const root = (p) => fileURLToPath(new URL(`../${p}`, import.meta.url));
 const DISK = root("build/disk.bin");
+const SNAPSHOT = root("build/snapshot.bin");
 const OUT = root("dist/unkernel-cc.html");
 if (!existsSync(DISK)) throw new Error("build/disk.bin is missing. Run npm run disk first.");
 
@@ -52,7 +54,8 @@ await put(`${head}<style>\n${css}</style>\n${body}`);
 await embed("kernel", gzipSync(readFileSync(root("node_modules/unkernel/dist/unkernel.wasm")), { level: 9 }));
 await embed("distro", gzipSync(readFileSync(await fetchDistro("alpine")), { level: 9 })); // the Alpine image distributed by unkernel (downloaded on first use)
 await embed("disk", readFileSync(DISK)); // packed in chunks already (src/lazy-disk.mjs)
+if (existsSync(SNAPSHOT)) await embed("snapshot", readFileSync(SNAPSHOT)); // packed already; the page checks that it belongs to this disk
 await put(`<script type="text/plain" id="worker-src">${workerJs}</script>\n`);
 await put(`<script type="module">${pageJs}</script>\n${tail}`);
 await new Promise((done) => w.end(done));
-console.log(`dist/unkernel-cc.html: ${(statSync(OUT).size / 1e6).toFixed(1)} MB`);
+console.log(`dist/unkernel-cc.html: ${(statSync(OUT).size / 1e6).toFixed(1)} MB${existsSync(SNAPSHOT) ? "" : " (no snapshot: Claude Code starts cold)"}`);

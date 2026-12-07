@@ -1,13 +1,18 @@
 // The Linux that runs Claude Code: boots from the embedded kernel, Alpine image and Claude Code disk,
 // and sets up the bridge to the API (bridge.mjs). Works the same on the page thread, inside a Web Worker and under Node.
-import { createKernel, MemoryFs } from "unkernel"; // the web build in the browser, the Node build under Node
+import { createKernel, decodeSnapshot, encodeSnapshot, MemoryFs } from "unkernel"; // the web build in the browser, the Node build under Node
 import { apiBridge, BRIDGE_LISTEN, BRIDGE_URL, mockApi } from "./bridge.mjs";
 import { LazyDisk, parseImage } from "./lazy-disk.mjs";
+import { DEVICE_ATTRIBUTES_ANSWER, DEVICE_ATTRIBUTES_QUERY, packSnapshot, terminalPrelude, unpackSnapshot } from "./snapshot.mjs";
 
 export const API = "https://api.anthropic.com";
 export const WORK = "/home/user/work";
 
-// parts: { kernel, distro, disk }, each a Uint8Array. disk is an image in the format of lazy-disk.mjs and stays packed.
+// parts: { kernel, distro, disk, snapshot? }, each a Uint8Array. disk is an image in the format of lazy-disk.mjs and
+// stays packed. snapshot (optional, see snapshot.mjs) is a saved machine with Claude Code already started:
+// when it belongs to this disk the machine is resumed from it instead of booting, and the first spawn("claude") takes
+// over the Claude Code that is already running. If it cannot be used, the machine boots as it does without one.
+// (scripts/mkdisk.mjs passes a writable disk device as parts.disk instead, and calls snapshot() to make that file.)
 // The work folder (~/work) lives in this thread's memory (MemoryFs) and is mounted into the guest.
 //   files:    what to put there at start: a list of [path, { type: "dir" | "file" | "symlink", mode, data, target }], parents first
 //   onFiles:  called on every change with (puts, dels) = (what was written, paths that are gone). Saving is the caller's job.
@@ -15,7 +20,9 @@ export const WORK = "/home/user/work";
 // options.test holds switches for tests and measurements:
 //   { mock: use the mock API, settings: Claude Code settings (~/.claude/settings.json), env: extra environment variables,
 //     askTrust: show the folder trust prompt every time, memoryMiB, disk: LazyDisk options, kernel: more createKernel options,
-//     fetchImpl: a function to use instead of fetch() for API calls }
+//     fetchImpl: a function to use instead of fetch() for API calls, cold: boot even if there is a snapshot }
+// Anything that changes how the guest or Claude Code is set up (settings, env, askTrust, memoryMiB, kernel, workOnDisk)
+// also means a boot: the snapshot was taken with the defaults.
 export async function createMachine(parts, { onBridge = () => {}, onFiles = () => {}, log = () => {}, files = [], test = {} } = {}) {
   let key = ""; // the API key. The bridge puts it on requests; the guest never gets it.
 
@@ -51,23 +58,64 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
 
   // ---- The machine ----
   const image = parts.distro;
+  const distroState = { name: "alpine", identity: `unkernel-cc:alpine:${image.length}`, gen: 1 }; // read-only: it never changes
   const distro = {
     size: image.length, readOnly: true,
     read(off, views) { for (const v of views) { v.set(image.subarray(off, off + v.length)); off += v.length; } },
     write() { throw new Error("read-only"); },
+    snapshotState: () => distroState,
+    snapshotSeal: () => ({ state: distroState, done: Promise.resolve() }),
   };
   // The disk with Claude Code on it. It is inflated piece by piece as the guest reads it; writes go to an overlay in
   // memory, so reloading the page gives the original disk back.
-  const diskImage = parseImage(parts.disk);
-  const disk = new LazyDisk(diskImage, test.disk);
-  const vm = await createKernel({
-    kernel: parts.kernel, distro, disks: [disk], memoryMiB: test.memoryMiB ?? 2048,
+  const diskImage = parts.disk instanceof Uint8Array ? parseImage(parts.disk) : null;
+  const openDisk = () => (diskImage ? new LazyDisk(diskImage, { ...test.disk, identity: diskImage.buildId ? diskIdentity(diskImage.buildId) : null }) : parts.disk);
+  const options = (disk) => ({
+    kernel: parts.kernel, distro, disks: [disk],
     mounts: test.workOnDisk ? {} : { [WORK]: work }, // test.workOnDisk: keep ~/work on the guest's disk instead (for comparison; nothing is saved)
     commands: { "api-bridge": apiBridge({ upstream: API, getKey: () => key, log: onBridge, ...(test.fetchImpl ? { fetchImpl: test.fetchImpl } : test.mock ? { fetchImpl: mockApi() } : {}) }) },
     log,
     ...test.kernel,
   });
-  const listener = await vm.spawn(...BRIDGE_LISTEN, { pty: false });
+
+  // ---- Resume the snapshot, or boot ----
+  let vm = null, disk = null;
+  let warm = null; // after a restore: the Claude Code that is already running, until spawn() takes it over
+  let note = "";   // why a snapshot was not used, if one was there
+  const defaults = !(test.cold || test.settings || test.askTrust || test.memoryMiB || test.kernel || test.workOnDisk || Object.keys(test.env ?? {}).length);
+  if (parts.snapshot && diskImage?.buildId && defaults) {
+    try {
+      const saved = unpackSnapshot(parts.snapshot);
+      if (saved.buildId !== diskImage.buildId) throw new Error("it was taken on another disk image");
+      const prelude = saved.prelude.slice();
+      const state = await saved.readState(); // about 290 MB
+      // unkernel's decoder copies the guest's memory into an array of its own and remembers which parts have content
+      // (the restore then touches only those). The other fields may still point into `state`, and the kernel keeps
+      // the snapshot object: decode them again from a copy, then free `state` (detaching it frees it at once).
+      const { memory, ...rest } = decodeSnapshot(state);
+      const restore = decodeSnapshot(encodeSnapshot({ ...rest, memory: new Uint8Array(0) }));
+      restore.memory = memory;
+      state.buffer.transfer?.(0);
+      disk = openDisk();
+      vm = await createKernel({ ...options(disk), restore });
+      warm = { session: restore.ttys?.[0], prelude };
+      if (!warm.session) warm = null;
+      // The kernel keeps the snapshot object it was given, and with it a second copy of the guest's memory (about
+      // 290 MB; measured: 330 MB less in the browser without it). The memory is in the machine now: let go of it.
+      restore.memory = new Uint8Array(0);
+    } catch (err) {
+      note = `the snapshot was not used: ${err?.message ?? err}`;
+      console.warn(`unkernel-cc: ${note}; booting instead`);
+      vm = null;
+    }
+  }
+  const restored = !!vm;
+  delete parts.snapshot; // not needed again (66 MB)
+  if (!vm) {
+    disk = openDisk();
+    vm = await createKernel({ ...options(disk), memoryMiB: test.memoryMiB ?? MEMORY_MIB });
+  }
+  const listener = await vm.spawn(...BRIDGE_LISTEN, { pty: false }); // (a restore ends the one that ran when the snapshot was taken)
   listener.stdout.cancel(); listener.stderr.cancel();
   if (test.workOnDisk) await vm.exec("mkdir", ["-p", WORK]);
   // Skip the first-run screens (theme, notices, connectivity check, login). The connectivity check tries to reach
@@ -78,7 +126,7 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
   // trusted up front. Open with ?trust=ask to get the prompt back.
   const config = { hasCompletedOnboarding: true };
   if (!test.askTrust) config.projects = { [WORK]: { hasTrustDialogAccepted: true } };
-  await vm.exec("sh", ["-c", "cat > /home/user/.claude.json"], { input: JSON.stringify(config) });
+  if (!restored) await vm.exec("sh", ["-c", "cat > /home/user/.claude.json"], { input: JSON.stringify(config) }); // a restored Claude Code has read it already
   if (test.settings) await vm.exec("sh", ["-c", "mkdir -p /home/user/.claude && cat > /home/user/.claude/settings.json"], { input: JSON.stringify(test.settings) });
   const kernelVersion = (await vm.exec("uname", ["-r"])).stdout.trim();
 
@@ -96,13 +144,27 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
   };
 
   return {
-    info: { claudeVersion: diskImage.claudeVersion ?? "", kernelVersion },
+    // start: "restored" when the machine was resumed from the snapshot, "booted" otherwise (note says why, if a snapshot was there)
+    info: { claudeVersion: diskImage?.claudeVersion ?? "", kernelVersion, start: restored ? "restored" : "booted", note },
     setKey(value) { key = value; },
 
     // Start a program on a terminal: a login shell when kind is "shell", otherwise Claude Code. Both start in the work folder.
     // Output goes to onOutput(bytes); onEnded() is called when it exits.
     async spawn(kind, { cols, rows }, onOutput, onEnded) {
-      const proc = kind === "shell"
+      let proc = null;
+      if (kind !== "shell" && warm) {
+        // Take over the Claude Code that was running when the snapshot was taken. Its terminal is new, so first play
+        // what it had written; if the size differs it is told and draws its screen again.
+        const { session, prelude } = warm;
+        warm = null;
+        try {
+          proc = await vm.attach(session, { cols, rows, replay: false });
+          onOutput(prelude);
+        } catch (err) {
+          console.warn(`unkernel-cc: the running Claude Code could not be taken over (${err?.message ?? err}); starting it`);
+        }
+      }
+      proc ??= kind === "shell"
         ? await vm.spawn(undefined, undefined, { cwd: WORK, cols, rows })
         : await vm.spawn("claude", [], { cwd: WORK, cols, rows, env: claudeEnv });
       proc.output.pipeTo(new WritableStream({ write: onOutput })).catch(() => {});
@@ -132,5 +194,38 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
     },
 
     stats: () => ({ disk: { ...disk.stats, chunks: disk.chunkCount } }),
+
+    // For scripts/mkdisk.mjs: start Claude Code, wait for its input screen, then save the machine and stop it.
+    // Returns the snapshot container (snapshot.mjs). The machine cannot be used afterwards.
+    async snapshot({ buildId, deflate, cols = 120, rows = 40, timeoutMs = 180_000 }) {
+      listener.kill?.(); // it would not survive the restore; a new one is started then
+      const chunks = [];
+      let bytes = 0, last = performance.now(), ended = false;
+      const proc = await vm.spawn("claude", [], { cwd: WORK, cols, rows, env: claudeEnv, detachable: true, detachTimeout: 24 * 3600 * 1000 });
+      const decoder = new TextDecoder("latin1");
+      proc.output.pipeTo(new WritableStream({ write(chunk) {
+        chunks.push(chunk.slice()); bytes += chunk.length; last = performance.now();
+        // There is no terminal here to answer Claude Code's question, so answer as xterm.js would.
+        if (decoder.decode(chunk).includes(DEVICE_ATTRIBUTES_QUERY)) proc.write(DEVICE_ATTRIBUTES_ANSWER).catch(() => {});
+      } })).catch(() => {});
+      proc.ended.then(() => { ended = true; }, () => { ended = true; });
+      // The input screen is there once a screenful has been written and nothing has followed for a while.
+      const start = performance.now();
+      while (!(bytes >= 1000 && performance.now() - last > 3000)) {
+        if (ended) throw new Error("Claude Code exited before its input screen");
+        if (performance.now() - start > timeoutMs) throw new Error("Claude Code did not reach its input screen in time");
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      let saved = null;
+      for (let attempt = 0; !saved; attempt++) { // refused while a request to the work folder is in flight: try again
+        try { saved = await vm.snapshot({ stop: true }); } catch (err) { if (attempt >= 5) throw err; await new Promise((r) => setTimeout(r, 500)); }
+      }
+      return packSnapshot({ meta: { buildId, cols, rows }, prelude: terminalPrelude(chunks), state: encodeSnapshot(saved), deflate });
+    },
   };
 }
+
+// The guest's memory. A snapshot fixes it: the page resumes with what the snapshot was taken with.
+const MEMORY_MIB = 2048;
+// How the Claude Code disk of one build is named in a snapshot (LazyDisk.snapshotState, and the build's disk device).
+export const diskIdentity = (buildId) => `unkernel-cc:disk:${buildId}`;

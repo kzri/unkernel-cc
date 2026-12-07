@@ -3,7 +3,7 @@
 import { boot, median, sleep, startClaude } from "./lib.mjs";
 
 const extra = JSON.parse(process.argv[2] ?? "{}");
-const { machine, bootMs } = await boot({ test: extra });
+const { machine, bootMs } = await boot({ test: { cold: true, ...extra } }); // a boot, not the snapshot: this is about starting Claude Code
 const snap = () => { const d = machine.stats().disk; return { reads: d.reads, chunks: d.chunksInflated, MB: +(d.bytesInflated / 1048576).toFixed(1), waits: d.waits, of: d.chunks }; };
 console.log(`boot ${bootMs.toFixed(0)} ms; disk so far`, snap());
 

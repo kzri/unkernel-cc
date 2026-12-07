@@ -24,6 +24,7 @@ const TEST = {
   settings: json("settings"),                // Claude Code settings to install
   env: { ...(params.get("jit") === "1" ? { BUN_JSC_useJIT: "1" } : {}), ...json("env") },
   askTrust: params.get("trust") === "ask",   // show Claude Code's folder trust prompt every time, as it does by default
+  cold: params.get("start") === "cold",      // boot Linux and start Claude Code even if the build has a snapshot to resume
 };
 const INLINE = params.get("mode") === "inline";            // run Linux on the page thread instead of a Worker
 const ASSUME_KEY_OK = params.get("assumeKeyOk") === "1";   // for tests: accept the key without asking the API

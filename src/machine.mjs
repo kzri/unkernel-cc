@@ -2,7 +2,7 @@
 // with messages; where a Worker cannot be started it runs on the page thread instead. Both look the same to the caller.
 import { createMachine } from "./vm.mjs";
 
-// parts: { kernel, distro, disk } (Uint8Arrays; they are handed over to the worker and unusable here afterwards)
+// parts: { kernel, distro, disk, snapshot? } (Uint8Arrays; they are handed over to the worker and unusable here afterwards)
 // options: { files, test, onBridge(entry), onFiles(puts, dels) }
 // workerSource: the worker script as text, or null to run on the page thread
 export async function startMachine(parts, options, workerSource) {
@@ -62,8 +62,8 @@ async function inWorker(parts, { files, test, onBridge, onFiles }, source) {
     clearTimeout(timer);
     URL.revokeObjectURL(url);
   }
-  const info = await call("boot", [{ kernel: parts.kernel.buffer, distro: parts.distro.buffer, disk: parts.disk.buffer, files, test }],
-    [parts.kernel.buffer, parts.distro.buffer, parts.disk.buffer]); // transferred, not copied (about 200 MB)
+  const buffers = Object.fromEntries(Object.entries(parts).map(([name, bytes]) => [name, bytes.buffer]));
+  const info = await call("boot", [{ ...buffers, files, test }], Object.values(buffers)); // transferred, not copied (about 270 MB)
 
   return {
     mode: "worker",

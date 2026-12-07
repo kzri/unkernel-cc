@@ -8,7 +8,7 @@ const cpu = async (label, ms = 8000) => {
   const used = process.cpuUsage(before); const wall = performance.now() - t;
   console.log(`${label.padEnd(46)} ${(((used.user + used.system) / 1000) / wall * 100).toFixed(1)}% of one core`);
 };
-const { machine } = await boot();
+const { machine } = await boot({ test: { cold: true } });
 await sleep(1500);
 await cpu("Linux booted, no program running");
 const shell = await machine.spawn("shell", { cols: 100, rows: 30 }, () => {}, () => {});
