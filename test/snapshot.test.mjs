@@ -4,6 +4,7 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { fetchDistro } from "unkernel";
+import { mockApi } from "../src/bridge.mjs";
 import { LazyDisk, buildImage, parseImage } from "../src/lazy-disk.mjs";
 import { DEVICE_ATTRIBUTES_QUERY, packSnapshot, terminalPrelude, unpackSnapshot } from "../src/snapshot.mjs";
 import { createMachine, diskIdentity } from "../src/vm.mjs";
@@ -97,6 +98,41 @@ test("the built snapshot is resumed: Claude Code is there at once and takes inpu
   claude.write("zq");
   assert.ok(await eventually(() => /zq/.test(text.slice(from))), "typed keys are echoed by the resumed Claude Code");
   assert.equal(await machine.exec("pwd"), "/home/user/work");
+  assert.equal(await machine.exec("id -un", { user: "root" }), "root");
+});
+
+// Claude Code acts on the date it was first started (kept in its config). In a snapshot that date is the build's:
+// an hour later, a dialog meant for long-time users came up after the first reply of every session and held back
+// the next prompt. The restore sets the date to now. Here the guest's clock is put three hours ahead first, which
+// is what resuming a three-hour-old build looks like to Claude Code.
+test("an old build behaves like a new one: prompt after prompt is sent", { skip: !built && "run npm run disk first" }, async () => {
+  const mock = mockApi({ deltas: 4, intervalMs: 10 });
+  const sent = []; // the requests of the main loop (those that offer tools)
+  const fetchImpl = async (url, init) => {
+    let body = {};
+    try { body = JSON.parse(dec.decode(init.body)); } catch { /* no body */ }
+    if (body.tools?.length) sent.push(performance.now());
+    return mock(url, init);
+  };
+  const machine = await createMachine(await parts(), { test: { fetchImpl, clockAhead: 3 * 3600 } });
+  machine.setKey("test-key");
+  assert.equal(machine.info.start, "restored");
+  const [first, now] = (await machine.exec(`grep -o '"firstStartTime": *"[^"]*"' /home/user/.claude.json | cut -d'"' -f4; date -u +%Y-%m-%dT%H:%M:%SZ`)).split("\n");
+  assert.ok(Date.parse(now) - Date.now() > 2.9 * 3600_000, `the guest's clock is ahead (${now})`);
+  assert.ok(Math.abs(Date.parse(now) - Date.parse(first)) < 60_000, `Claude Code is told it was first started now (${first}, now ${now})`);
+  let text = "";
+  const claude = await machine.spawn("claude", { cols: 120, rows: 40 }, (b) => { text += plain(dec.decode(b, { stream: true })); }, () => {});
+  await new Promise((r) => setTimeout(r, 1500));
+  for (const round of [1, 2, 3]) {
+    const before = sent.length;
+    for (const ch of `say pong ${round}`) { claude.write(ch); await new Promise((r) => setTimeout(r, 20)); } // typed, not pasted
+    await new Promise((r) => setTimeout(r, 500));
+    claude.write("\r");
+    assert.ok(await eventually(() => sent.length > before, 15000), `prompt ${round} is sent`);
+    await new Promise((r) => setTimeout(r, 3000)); // the reply ends; a dialog would come up now
+  }
+  assert.ok(!/Autocompact now defaults|Sends when this closes/.test(text), "no dialog came up");
+  claude.kill();
 });
 
 test("a snapshot of another disk is not used: the machine boots instead", { skip: !built && "run npm run disk first" }, async () => {

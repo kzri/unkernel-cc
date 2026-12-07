@@ -75,6 +75,7 @@ export async function runSelftest(suite, app) {
       const looped = await untilReply(seen, 90000);
       const made = await app.machine.exec("cat tool.txt 2>&1");
       check("Claude Code runs a shell command when the model asks for one", Number.isFinite(looped) && made === "42", made);
+      check("no dialog holds back the next prompt", !/Autocompact now defaults|Sends when this closes/.test(out.claude));
       await sleep(900);
       check("the file it wrote appears in the list", [...$("tree").querySelectorAll(".row .name")].some((n) => n.textContent === "tool.txt"));
       await app.machine.exec("rm -f tool.txt");

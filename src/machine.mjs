@@ -79,7 +79,7 @@ async function inWorker(parts, { files, test, onBridge, onFiles }, source) {
         kill: (signal) => { call("kill", [id, signal]); },
       };
     },
-    exec: (script) => call("exec", [script]),
+    exec: (script, options) => call("exec", [script, options]),
     putFile: (path, bytes) => call("putFile", [path, bytes], [bytes.buffer]),
     archive: () => call("archive"),
     stats: () => call("stats"),

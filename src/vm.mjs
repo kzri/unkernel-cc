@@ -20,7 +20,8 @@ export const WORK = "/home/user/work";
 // options.test holds switches for tests and measurements:
 //   { mock: use the mock API, settings: Claude Code settings (~/.claude/settings.json), env: extra environment variables,
 //     askTrust: show the folder trust prompt every time, memoryMiB, disk: LazyDisk options, kernel: more createKernel options,
-//     fetchImpl: a function to use instead of fetch() for API calls, cold: boot even if there is a snapshot }
+//     fetchImpl: a function to use instead of fetch() for API calls, cold: boot even if there is a snapshot,
+//     clockAhead: seconds to set the guest's clock ahead right after a restore, as if the build were that old }
 // Anything that changes how the guest or Claude Code is set up (settings, env, askTrust, memoryMiB, kernel, workOnDisk)
 // also means a boot: the snapshot was taken with the defaults.
 export async function createMachine(parts, { onBridge = () => {}, onFiles = () => {}, log = () => {}, files = [], test = {} } = {}) {
@@ -115,6 +116,15 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
     disk = openDisk();
     vm = await createKernel({ ...options(disk), memoryMiB: test.memoryMiB ?? MEMORY_MIB });
   }
+  // A restored Claude Code was "first started" when the snapshot was taken, and it acts on that date: a build older
+  // than an hour got a dialog after the first reply of every session (a notice meant for people who have used
+  // Claude Code for a while), which held back the next prompt. A machine that boots starts with a new config on
+  // every load, so give the restored one the same: started now. Claude Code watches the file and reads it again.
+  // (Done alongside the other steps below; a failure is not worth stopping for.)
+  const startedNow = !restored ? null : (async () => {
+    if (test.clockAhead) await vm.exec("sh", ["-c", `date -s @$(( $(date +%s) + ${Math.round(test.clockAhead)} ))`], { user: "root" });
+    await vm.exec("sh", ["-c", STARTED_NOW]);
+  })().catch((err) => console.warn(`unkernel-cc: could not set Claude Code's start date (${err?.message ?? err})`));
   const listener = await vm.spawn(...BRIDGE_LISTEN, { pty: false }); // (a restore ends the one that ran when the snapshot was taken)
   listener.stdout.cancel(); listener.stderr.cancel();
   if (test.workOnDisk) await vm.exec("mkdir", ["-p", WORK]);
@@ -126,9 +136,10 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
   // trusted up front. Open with ?trust=ask to get the prompt back.
   const config = { hasCompletedOnboarding: true };
   if (!test.askTrust) config.projects = { [WORK]: { hasTrustDialogAccepted: true } };
-  if (!restored) await vm.exec("sh", ["-c", "cat > /home/user/.claude.json"], { input: JSON.stringify(config) }); // a restored Claude Code has read it already
+  if (!restored) await vm.exec("sh", ["-c", `cat > ${CONFIG}`], { input: JSON.stringify(config) }); // a restored Claude Code has read it already
   if (test.settings) await vm.exec("sh", ["-c", "mkdir -p /home/user/.claude && cat > /home/user/.claude/settings.json"], { input: JSON.stringify(test.settings) });
   const kernelVersion = (await vm.exec("uname", ["-r"])).stdout.trim();
+  await startedNow;
 
   const claudeEnv = {
     ANTHROPIC_BASE_URL: BRIDGE_URL,          // point the API at the bridge
@@ -176,8 +187,8 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
       };
     },
 
-    // Run one command in the work folder and return what it printed.
-    async exec(script) { const r = await vm.exec("sh", ["-lc", script], { cwd: WORK }); return (r.stdout + r.stderr).trim(); },
+    // Run one command in the work folder and return what it printed. user: "root" to run it as root.
+    async exec(script, { user } = {}) { const r = await vm.exec("sh", ["-lc", script], { cwd: WORK, ...(user ? { user } : {}) }); return (r.stdout + r.stderr).trim(); },
 
     // Put a file into the work folder from the host (an upload). The guest sees it within a second.
     putFile(path, bytes) {
@@ -227,5 +238,8 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
 
 // The guest's memory. A snapshot fixes it: the page resumes with what the snapshot was taken with.
 const MEMORY_MIB = 2048;
+// Claude Code's own config file, and a command that sets the date it was first started to now (see the restore above).
+const CONFIG = "/home/user/.claude.json";
+const STARTED_NOW = `sed -i 's/"firstStartTime": *"[^"]*"/"firstStartTime": "'"$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"'"/' ${CONFIG}`;
 // How the Claude Code disk of one build is named in a snapshot (LazyDisk.snapshotState, and the build's disk device).
 export const diskIdentity = (buildId) => `unkernel-cc:disk:${buildId}`;
