@@ -10,20 +10,42 @@ export class FileIndex {
   #entries = new Map();   // path -> { type: "dir" | "file" | "symlink", size }
   #collapsed = new Set();
   #seen = new Set();      // folders whose initial open/closed state has been decided
+  #files = 0;             // entries that are not folders
+  #bytes = 0;             // their sizes added up
 
   // entries: [path, { type, data }] as stored; used once at start
   load(entries) { for (const [path, f] of entries) this.#put(path, f); }
 
   // One batch of changes: puts = [path, { type, data }], dels = paths that are gone (with everything under them).
   apply(puts, dels) {
-    for (const path of dels) for (const known of [...this.#entries.keys()]) if (known === path || known.startsWith(path + "/")) this.#entries.delete(known);
+    if (dels.length) { // one pass over what is known, however many paths are gone
+      const gone = new Set(dels);
+      for (const known of [...this.#entries.keys()]) {
+        let hit = gone.has(known);
+        for (let cut = known.lastIndexOf("/"); !hit && cut > 0; cut = known.lastIndexOf("/", cut - 1)) hit = gone.has(known.slice(0, cut));
+        if (hit) this.#remove(known);
+      }
+    }
     for (const [path, f] of puts) this.#put(path, f);
   }
-  #put(path, f) { this.#entries.set(path, { type: f.type, size: f.data?.byteLength ?? 0 }); }
+  #put(path, f) {
+    this.#remove(path);
+    const size = f.data?.byteLength ?? 0;
+    this.#entries.set(path, { type: f.type, size });
+    if (f.type !== "dir") this.#files++;
+    this.#bytes += size;
+  }
+  #remove(path) {
+    const entry = this.#entries.get(path);
+    if (!entry) return;
+    if (entry.type !== "dir") this.#files--;
+    this.#bytes -= entry.size;
+    this.#entries.delete(path);
+  }
 
   get(path) { return this.#entries.get(path); }
-  get fileCount() { let n = 0; for (const e of this.#entries.values()) if (e.type !== "dir") n++; return n; }
-  get totalBytes() { let n = 0; for (const e of this.#entries.values()) n += e.size; return n; }
+  get fileCount() { return this.#files; }
+  get totalBytes() { return this.#bytes; }
 
   toggle(path) { this.#collapsed.has(path) ? this.#collapsed.delete(path) : this.#collapsed.add(path); }
 

@@ -25,6 +25,7 @@ export async function runSelftest(suite, app) {
   const untilReply = async (after, ms) => { const t = performance.now(); while (performance.now() - t < ms) { if (replyId() > after) return performance.now() - t; await sleep(20); } return NaN; };
   const visible = (id) => !$(id).hidden && $(id).getClientRects().length > 0;
   const waitFor = async (test, ms = 3000) => { for (const t = performance.now(); performance.now() - t < ms; await sleep(30)) if (test()) return true; return !!test(); };
+  const viewerLines = () => [...$("viewer-text").querySelectorAll(".l")].map((l) => l.textContent);
   // Stand-ins for what a test must not really do: write the clipboard, open a tab
   const copied = [], opened = [];
   const stubClipboard = () => { Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text) => { copied.push(text); } } }); };
@@ -105,13 +106,15 @@ export async function runSelftest(suite, app) {
       if (app.params.get("fill")) { $("key").value = "sk-ant-example-key-0123456789"; $("msg").textContent = "Saved key loaded. Press Start."; }
     }
 
-    else if (suite === "demo") { // a populated work screen, for screenshots (add &view=<path> to open a file)
+    else if (suite === "demo") { // a populated work screen, for screenshots (&view=<path> opens a file, &title=<text> sets a session title, &side=hidden hides the right column)
       check("Claude Code is ready", Number.isFinite(await ready()));
       await start();
       await app.machine.exec("mkdir -p src tests docs && printf 'def answer():\\n    return 6 * 7\\n\\n\\nif __name__ == \"__main__\":\\n    print(answer())\\n' > src/main.py && printf 'from src.main import answer\\n\\n\\ndef test_answer():\\n    assert answer() == 42\\n' > tests/test_main.py && printf '# demo\\n\\nA small project.\\n' > README.md && printf '# Notes\\n' > docs/notes.md");
       await shellRun("ls -la && echo listed-$((1+1))", /listed-2/);
       await sleep(1200);
       if (app.params.get("view")) { await app.openFile(app.params.get("view")); await sleep(300); }
+      if (app.params.get("title")) { app.terms.claude.write(`\x1b]0;\u2733 ${app.params.get("title")}\x07`); app.terms.claude.options.linkHandler.hover(new MouseEvent("mousemove"), "https://code.claude.com/docs/en/permission-modes"); await sleep(200); }
+      if (app.params.get("side") === "hidden") { $("side-toggle").click(); await sleep(600); }
       check("the work folder is listed", rows().length >= 7, rows().join(" "));
     }
 
@@ -153,6 +156,12 @@ export async function runSelftest(suite, app) {
       check("the size is remembered", JSON.parse(localStorage.getItem("unkernel-cc:layout") ?? "{}").side === 40, localStorage.getItem("unkernel-cc:layout"));
       $("split-x").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); await sleep(300);
       check("double-click resets the divider", Math.abs(share() - 30) < 1, share().toFixed(1));
+      const wide = app.terms.claude.cols;
+      $("side-toggle").click(); await sleep(400);
+      check("Hide panel gives Claude Code the whole width", !visible("side") && app.terms.claude.cols > wide * 1.3 && $("side-toggle").textContent === "Show panel", `${wide} -> ${app.terms.claude.cols} columns`);
+      check("that is remembered too", JSON.parse(localStorage.getItem("unkernel-cc:layout") ?? "{}").sideHidden === true);
+      $("side-toggle").click(); await sleep(400);
+      check("Show panel brings the files and the shell back", visible("side") && app.terms.claude.cols === wide && app.terms.shell.cols > 10, `${app.terms.claude.cols} columns, shell ${app.terms.shell.cols}`);
       check("the shell runs commands in the work folder", Number.isFinite(await shellRun("pwd; echo SHELL-$((6*7))", /\/home\/user\/work[\s\S]*SHELL-42/)));
       const before = out.shell.length; app.shell.write("exit\n"); await sleep(1500);
       check("the shell is reopened after exit", !!app.shell && Number.isFinite(await shellRun("echo BACK-$((1+1))", /BACK-2/)), `${out.shell.length - before} bytes since exit`);
@@ -191,7 +200,34 @@ export async function runSelftest(suite, app) {
       // The title (OSC 0). Claude Code names the window after the session, with a mark that moves while it works.
       await write("claude", "\x1b]0;\u2733 Fix the login bug\x07"); await sleep(100);
       check("the tab takes the title a program sets", document.title === "\u2733 Fix the login bug · unkernel-cc", document.title);
+      check("the topic is shown above Claude Code, without the mark", $("claude-title").textContent === "Fix the login bug", $("claude-title").textContent);
+      await write("claude", "\x1b]0;\u2733 Claude Code\x07"); await sleep(100);
+      check("the plain name is not repeated there", $("claude-title").textContent === "" && document.title === "\u2733 Claude Code · unkernel-cc", `${$("claude-title").textContent}|${document.title}`);
       check("the terminals let Option (Shift elsewhere) select text while a program tracks the mouse", app.terms.claude.options.macOptionClickForcesSelection === true);
+    }
+
+    else if (suite === "many") { // a work folder with thousands of files
+      await app.started; await start();
+      const N = 3000;
+      const t0 = performance.now();
+      const made = await shellRun(`mkdir -p many && for i in $(seq 1 ${N}); do echo $i > many/f$i.txt; done; echo made-$((1+1))`, /made-2/);
+      timings.makeFiles = performance.now() - t0;
+      check(`${N} files are made in the shell`, Number.isFinite(made));
+      check("all of them are counted", await waitFor(() => app.index.fileCount === N, 30000), `${app.index.fileCount} files`);
+      timings.allListed = performance.now() - t0;
+      await app.store.settled; await sleep(300);
+      timings.allSaved = performance.now() - t0;
+      check("all of them are saved", (await app.store.paths()).length === N + 1 && /Saved$/.test($("st-files").textContent), `${(await app.store.paths()).length} saved; ${$("st-files").textContent}`);
+      const drawn = $("tree").querySelectorAll(".row").length;
+      check("the list draws a limited number of rows and says how many are left out", drawn === 2000 && /1,001 more not shown/.test($("tree").textContent), `${drawn} rows; ${$("tree").querySelector(".more")?.textContent}`);
+      const t1 = performance.now();
+      $("tree").querySelector('.row[data-path="/many"]').click(); await sleep(50);
+      timings.collapse = performance.now() - t1 - 50;
+      check("a folder that large can be collapsed", rows().join(" ") === "many/" && !$("tree").querySelector(".more"), `${rows().length} rows`);
+      const t2 = performance.now();
+      await shellRun("rm -rf many && echo gone-$((1+1))", /gone-2/);
+      check("removing them empties the list and the store", await waitFor(() => app.index.fileCount === 0 && rows().length === 0, 30000) && (await app.store.paths()).length === 0, `${app.index.fileCount} files, ${(await app.store.paths()).length} saved`);
+      timings.removeFiles = performance.now() - t2;
     }
 
     else if (suite === "files") {
@@ -202,9 +238,31 @@ export async function runSelftest(suite, app) {
       check("files made in the shell appear in the list, folders first", rows().join(" ") === "docs/ README.md src/ main.py", rows().join(" "));
       check("the status bar counts files and reports them saved", /^2 files . \d+ B . Saved$/.test($("st-files").textContent), $("st-files").textContent);
       [...$("tree").querySelectorAll(".row")].find((r) => r.dataset.path === "/src/main.py").click(); await sleep(500);
-      check("clicking a file shows its contents", visible("viewer") && $("viewer-text").textContent === "print(6*7)\n" && $("viewer-name").textContent === "src/main.py", JSON.stringify($("viewer-text").textContent));
+      check("clicking a file shows its contents, one numbered line each", visible("viewer") && viewerLines().join("|") === "print(6*7)" && $("viewer-name").textContent === "src/main.py" && getComputedStyle($("viewer-text").querySelector(".l"), "::before").content.includes("counter"), JSON.stringify(viewerLines()));
+      await shellRun("echo 'print(1)' >> src/main.py && echo done-1b", /done-1b/);
+      check("the open file follows changes made in Linux", await waitFor(() => viewerLines().join("|") === "print(6*7)|print(1)"), JSON.stringify(viewerLines()));
+      stubClipboard();
+      $("viewer-copy").click(); await sleep(200);
+      check("Copy puts the file's text on the clipboard and says so", copied.at(-1) === "print(6*7)\nprint(1)\n" && /Copied 20 characters/.test($("st-note").textContent), `${JSON.stringify(copied.at(-1))}; ${$("st-note").textContent}`);
+      await shellRun("mv src/main.py src/moved.py && echo done-1c", /done-1c/);
+      check("when the open file goes away the viewer says so", await waitFor(() => /no longer there/.test($("viewer-text").textContent)) && !visible("viewer-copy"), $("viewer-text").textContent);
+      await sleep(2600); // long enough for the marks of the files made at the start to have faded
+      await shellRun("mv src/moved.py src/main.py && printf 'print(6*7)\\n' > src/main.py && echo done-1d", /done-1d/);
+      await sleep(900);
       $("viewer-back").click();
       check("Back returns to the list", !visible("viewer") && visible("tree-wrap"));
+      check("a file that just changed is marked in the list", $("tree").querySelector('.row[data-path="/src/main.py"]')?.classList.contains("fresh") && $("tree").querySelector('.row[data-path="/src"]')?.classList.contains("fresh") && !$("tree").querySelector('.row[data-path="/docs/README.md"]')?.classList.contains("fresh"));
+      // The keyboard: one row takes Tab, the arrows move through the list and open and close folders
+      const key = (k) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+      const focusedPath = () => document.activeElement?.dataset?.path;
+      check("the list has one Tab stop", $("tree").querySelectorAll('.row[tabindex="0"]').length === 1);
+      $("tree").querySelector('.row[data-path="/docs"]').focus();
+      key("ArrowDown"); const down = focusedPath(); key("ArrowDown"); key("ArrowDown"); const further = focusedPath(); key("ArrowUp");
+      check("arrow keys move through the list", down === "/docs/README.md" && further === "/src/main.py" && focusedPath() === "/src", `${down}, ${further}, ${focusedPath()}`);
+      key("ArrowLeft"); await sleep(50);
+      check("Left closes a folder and keeps the focus on it", rows().join(" ") === "docs/ README.md src/" && focusedPath() === "/src", `${rows().join(" ")}; focus ${focusedPath()}`);
+      key("ArrowRight"); await sleep(50);
+      check("Right opens it again", rows().join(" ") === "docs/ README.md src/ main.py" && focusedPath() === "/src", rows().join(" "));
       [...$("tree").querySelectorAll(".row")].find((r) => r.dataset.path === "/src").click(); await sleep(100);
       check("clicking a folder collapses it", rows().join(" ") === "docs/ README.md src/", rows().join(" "));
       // Upload: a text file and an image

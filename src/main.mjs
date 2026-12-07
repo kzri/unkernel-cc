@@ -113,9 +113,22 @@ function onBridge(entry) {
 // ---- The work folder: saved in this browser, listed on the right ----
 const store = new WorkStore();
 store.onState = (state) => { status.save = state; renderStatusSoon(); };
+const MAX_ROWS = 2000;         // rows drawn at most; a folder with more than that is better looked at in the shell
+const FRESH_MS = 4000;         // how long a changed file stays highlighted
+const changedAt = new Map();   // path -> when it last changed (the file and the folders above it)
 function onFiles(puts, dels) {
   index.apply(puts, dels);
   store.save(puts, dels);
+  const now = performance.now();
+  for (const [path, f] of puts) {
+    if (f.type === "dir") continue;
+    for (let p = path; p; p = p.slice(0, p.lastIndexOf("/"))) changedAt.set(p, now);
+  }
+  if (viewing) { // keep the open file current
+    const put = puts.findLast(([path]) => path === viewing.path);
+    if (put?.[1].type === "file") showFile(viewing.path, put[1].data);
+    else if (!index.get(viewing.path)) showGone();
+  }
   renderTreeSoon();
   renderStatusSoon();
 }
@@ -123,13 +136,22 @@ let treeTimer = 0;
 const renderTreeSoon = () => { treeTimer ||= setTimeout(renderTree, 100); };
 function renderTree() {
   treeTimer = 0;
-  const rows = index.rows().map((r) => {
+  const tree = $("tree");
+  const focused = tree.contains(document.activeElement) ? document.activeElement.dataset.path : null;
+  const all = index.rows();
+  const now = performance.now();
+  const keepTab = all.some((r, i) => i < MAX_ROWS && r.path === focused) ? focused : all[0]?.path; // the one row Tab stops at
+  const rows = all.slice(0, MAX_ROWS).map((r) => {
     const row = document.createElement("button");
     row.className = `row ${r.type}`;
     row.dataset.path = r.path;
     row.title = r.path.slice(1);
     row.style.paddingLeft = `${10 + r.depth * 14}px`;
     row.setAttribute("role", "treeitem");
+    row.setAttribute("aria-level", String(r.depth + 1));
+    row.tabIndex = r.path === keepTab ? 0 : -1;
+    const age = now - (changedAt.get(r.path) ?? -Infinity);
+    if (age < FRESH_MS) { row.classList.add("fresh"); row.style.animationDelay = `${-Math.round(age)}ms`; } // continues where it was
     const twist = document.createElement("span");
     twist.className = "twist";
     const name = document.createElement("span");
@@ -148,47 +170,98 @@ function renderTree() {
     }
     return row;
   });
-  $("tree").replaceChildren(...rows);
+  if (all.length > MAX_ROWS) {
+    const more = document.createElement("p");
+    more.className = "more";
+    more.textContent = `${(all.length - MAX_ROWS).toLocaleString("en")} more not shown. Collapse a folder, or use the shell.`;
+    rows.push(more);
+  }
+  tree.replaceChildren(...rows);
+  if (focused) tree.querySelector('.row[tabindex="0"]')?.focus({ preventScroll: true });
   $("empty").hidden = rows.length > 0;
+  for (const [path, at] of changedAt) if (now - at > FRESH_MS) changedAt.delete(path);
 }
-$("tree").addEventListener("click", (e) => {
-  const row = e.target.closest(".row");
-  if (!row) return;
+function activateRow(row) {
   if (row.classList.contains("dir")) { index.toggle(row.dataset.path); renderTree(); }
   else if (row.classList.contains("file")) openFile(row.dataset.path);
+}
+$("tree").addEventListener("click", (e) => { const row = e.target.closest(".row"); if (row) activateRow(row); });
+// Arrow keys move through the list; Right and Left open and close folders (Enter and Space press the row, as for any button).
+$("tree").addEventListener("keydown", (e) => {
+  const row = e.target.closest(".row");
+  if (!row) return;
+  const rows = [...$("tree").querySelectorAll(".row")];
+  const at = rows.indexOf(row);
+  const go = (next) => { if (next && next !== row) { row.tabIndex = -1; next.tabIndex = 0; next.focus(); } };
+  const isDir = row.classList.contains("dir"), open = row.getAttribute("aria-expanded") === "true";
+  if (e.key === "ArrowDown") go(rows[at + 1]);
+  else if (e.key === "ArrowUp") go(rows[at - 1]);
+  else if (e.key === "Home") go(rows[0]);
+  else if (e.key === "End") go(rows.at(-1));
+  else if (e.key === "ArrowRight") { if (isDir && !open) activateRow(row); else if (isDir) go(rows[at + 1]); }
+  else if (e.key === "ArrowLeft") {
+    if (isDir && open) activateRow(row);
+    else { const parent = row.dataset.path.slice(0, row.dataset.path.lastIndexOf("/")); go(rows.find((r) => r.dataset.path === parent)); }
+  } else return;
+  e.preventDefault();
 });
 
-// Clicking a file shows it (read from what was saved) and offers a download.
+// Clicking a file shows it and offers a copy and a download. While it is open it follows the file.
 const IMAGE = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml" };
-let viewing = null; // { path, bytes, url }
+const MAX_TEXT = 512 * 1024;
+let viewing = null; // { path, bytes, text, url }
 async function openFile(path) {
   const entry = await store.get(path);
   if (!entry || entry.type !== "file") return;
-  closeViewer();
-  viewing = { path, bytes: entry.data, url: null };
+  showFile(path, entry.data);
+}
+function showFile(path, bytes) {
+  const same = viewing?.path === path; // the same file again, changed: stay where the reader is
+  const scroll = same ? $("viewer-text").scrollTop : 0;
+  if (viewing?.url) URL.revokeObjectURL(viewing.url);
+  viewing = { path, bytes, text: null, url: null };
   $("viewer-name").textContent = path.slice(1);
-  $("viewer-size").textContent = sizeText(entry.data.byteLength);
+  $("viewer-size").textContent = sizeText(bytes.byteLength);
   const type = IMAGE[path.split(".").pop().toLowerCase()];
-  let text = null;
-  if (!type && entry.data.byteLength <= 512 * 1024) { try { text = new TextDecoder("utf-8", { fatal: true }).decode(entry.data); } catch { /* not text */ } }
+  if (!type && bytes.byteLength <= MAX_TEXT) { try { viewing.text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { /* not text */ } }
+  const box = $("viewer-text");
   if (type) {
-    viewing.url = URL.createObjectURL(new Blob([entry.data], { type }));
+    viewing.url = URL.createObjectURL(new Blob([bytes], { type }));
     $("viewer-img").src = viewing.url;
     $("viewer-img").alt = path.slice(1);
+  } else if (viewing.text !== null) {
+    const lines = viewing.text.split("\n");
+    if (lines.length > 1 && lines.at(-1) === "") lines.pop(); // a final newline does not start another line
+    box.style.setProperty("--digits", String(String(lines.length).length));
+    box.replaceChildren(...lines.map((line) => { const el = document.createElement("div"); el.className = "l"; el.textContent = line; return el; }));
   } else {
-    $("viewer-text").textContent = text ?? `This file can't be shown here (${entry.data.byteLength > 512 * 1024 ? "it is too large" : "it is not text"}). Use Download to save it.`;
-    $("viewer-text").classList.toggle("note", text === null);
+    box.textContent = `This file can't be shown here (${bytes.byteLength > MAX_TEXT ? "it is too large" : "it is not text"}). Use Download to save it.`;
   }
+  box.classList.toggle("note", !type && viewing.text === null);
+  $("viewer-copy").hidden = viewing.text === null;
+  $("viewer-save").hidden = false;
   $("viewer-image").hidden = !type;
-  $("viewer-text").hidden = !!type;
+  box.hidden = !!type;
   $("viewer").hidden = false;
   $("tree-wrap").hidden = true;
+  box.scrollTop = scroll;
+}
+function showGone() { // the open file was deleted or moved away
+  const box = $("viewer-text");
+  box.textContent = "This file is no longer there.";
+  box.classList.add("note");
+  box.hidden = false;
+  $("viewer-image").hidden = true;
+  $("viewer-copy").hidden = $("viewer-save").hidden = true;
+  $("viewer-size").textContent = "";
 }
 function closeViewer() {
   if (viewing?.url) URL.revokeObjectURL(viewing.url);
+  const path = viewing?.path;
   viewing = null;
   $("viewer").hidden = true;
   $("tree-wrap").hidden = false;
+  return path;
 }
 function download(bytes, name, type = "application/octet-stream") {
   const a = document.createElement("a");
@@ -197,12 +270,17 @@ function download(bytes, name, type = "application/octet-stream") {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
-$("viewer-back").addEventListener("click", closeViewer);
+$("viewer-back").addEventListener("click", () => { // back to the row the file was opened from
+  const path = closeViewer();
+  const row = [...$("tree").querySelectorAll(".row")].find((r) => r.dataset.path === path) ?? $("tree").querySelector(".row");
+  if (row) { for (const r of $("tree").querySelectorAll('.row[tabindex="0"]')) r.tabIndex = -1; row.tabIndex = 0; row.focus(); }
+});
+$("viewer-copy").addEventListener("click", () => { if (viewing?.text != null) copy(viewing.text); });
 $("viewer-save").addEventListener("click", () => { if (viewing) download(viewing.bytes, viewing.path.split("/").pop()); });
 $("download-all").addEventListener("click", async () => {
   $("download-all").disabled = true;
   try { download(await machine.archive(), "work.tar.gz", "application/gzip"); }
-  catch (err) { console.error(err); }
+  catch (err) { console.error(err); note(`Could not make the archive: ${err?.message ?? err}`, { warn: true, ms: 8000 }); }
   finally { $("download-all").disabled = false; }
 });
 // Uploads: the button, or files dropped on the panel
@@ -227,6 +305,17 @@ pane.addEventListener("drop", async (e) => {
   dragDepth = 0; $("drop-hint").hidden = true;
   if (machine) await upload(e.dataTransfer.files);
 });
+let armed = 0;
+$("wipe").addEventListener("click", async () => { // takes two presses, to guard against a slip
+  if (!armed) {
+    $("wipe").textContent = "Delete all files?";
+    $("wipe").classList.add("armed");
+    armed = setTimeout(() => { armed = 0; $("wipe").textContent = "Clear"; $("wipe").classList.remove("armed"); }, 4000);
+    return;
+  }
+  await store.clear();
+  location.reload();
+});
 
 // ---- Terminals: Claude Code on the left, a shell at the bottom right. Both are open from the start, under the key screen ----
 const onLink = (url) => { status.link = url; renderStatusSoon(); };
@@ -235,6 +324,8 @@ const claudeTerm = createTerminal($("term"), {
   // Claude Code names the window after what it is doing, with a mark in front that moves while it works.
   onTitle(title) {
     document.title = tabTitle(title);
+    const topic = title.replace(/^[^\p{L}\p{N}]+/u, "").trim(); // without the mark
+    $("claude-title").textContent = topic && topic !== "Claude Code" ? topic : "";
   },
 });
 const shellTerm = createTerminal($("shell"), { fontSize: 12, onCopy: copy, onLink });
@@ -246,6 +337,7 @@ async function launchClaude() {
   $("ended").hidden = true;
   claudeTerm.term.reset();
   document.title = tabTitle("");
+  $("claude-title").textContent = "";
   setPhase("starting", "Starting Claude Code");
   $("starting").hidden = false; // until Claude Code draws something
   let quiet = 0, announced = false, drawn = 0;
@@ -319,12 +411,20 @@ document.addEventListener("visibilitychange", () => {
   else if (status.paused) { claude?.kill("CONT"); status.paused = false; renderStatusSoon(); }
 });
 
-// ---- The dividers ----
+// ---- The dividers, and hiding the right column ----
 {
   const layout = savedLayout.get();
   const remember = (name) => (value, done) => { if (done) savedLayout.set({ ...savedLayout.get(), [name]: Math.round(value * 10) / 10 }); };
   splitter($("split-x"), $("panes"), { axis: "x", variable: "--side", min: 16, max: 60, initial: 30, onChange: remember("side") }).set(layout.side ?? 30);
   splitter($("split-y"), $("side"), { axis: "y", variable: "--lower", min: 15, max: 85, initial: 50, onChange: remember("lower") }).set(layout.lower ?? 50);
+  const showSide = (shown, save) => { // the terminals refit themselves when their size changes
+    document.body.classList.toggle("side-hidden", !shown);
+    $("side-toggle").textContent = shown ? "Hide panel" : "Show panel";
+    $("side-toggle").setAttribute("aria-pressed", String(shown));
+    if (save) savedLayout.set({ ...savedLayout.get(), sideHidden: !shown });
+  };
+  showSide(!layout.sideHidden, false);
+  $("side-toggle").addEventListener("click", () => { showSide(document.body.classList.contains("side-hidden"), true); claudeTerm.term.focus(); });
 }
 
 // ---- Start in the background: Linux, then Claude Code and the shell, while the user deals with the key ----
@@ -410,17 +510,8 @@ if (savedKey.get()) {
   $("go").focus();
 } else $("key").focus();
 
-// ---- Status bar actions ----
-$("forget").addEventListener("click", () => { savedKey.clear(); location.reload(); }); // back to the key screen
-let armed = 0;
-$("wipe").addEventListener("click", async () => { // takes two presses, to guard against a slip
-  if (!armed) {
-    $("wipe").textContent = "Press again to delete all files";
-    $("wipe").classList.add("armed");
-    armed = setTimeout(() => { armed = 0; $("wipe").textContent = "Clear files"; $("wipe").classList.remove("armed"); }, 4000);
-    return;
-  }
-  await store.clear();
+$("forget").addEventListener("click", () => { // back to the key screen
+  savedKey.clear();
   location.reload();
 });
 renderStatus();
@@ -431,6 +522,7 @@ if (params.get("selftest")) {
     $, params, sleep, started, begin, verify, status, timeline, bridgeLog, index, store, savedKey, taps, restartClaude,
     terms: { claude: claudeTerm.term, shell: shellTerm.term },
     get machine() { return machine; }, get claude() { return claude; }, get shell() { return shell; },
+    get viewing() { return viewing; },
     upload, openFile, closeViewer, TEST,
   });
 }

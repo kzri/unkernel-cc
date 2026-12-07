@@ -32,10 +32,11 @@ const SUITES = {
   gate: [`selftest=gate&${offline}&fill=1`],
   demo: [`selftest=demo&${offline}${process.env.VIEW ? `&view=${encodeURIComponent(process.env.VIEW)}` : ""}`],
   terminal: [`selftest=terminal&${offline}`],
+  many: [`selftest=many&${offline}`],
   live: ["selftest=live"],
   perf: [`selftest=perf&${offline}`],
 };
-const DEFAULT = ["smoke", "layout", "files", "terminal", "persist", "pause", "inline", "cold", "aged", "late"];
+const DEFAULT = ["smoke", "layout", "files", "terminal", "many", "persist", "pause", "inline", "cold", "aged", "late"];
 
 // Open the page with `query` in a fresh browser on `profile`, wait for its self-test and return the result.
 async function load(query, profile, shot) {

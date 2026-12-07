@@ -31,6 +31,36 @@ test("apply: puts add and replace, dels remove a path and everything under it", 
   assert.deepEqual(names(index), ["srcx"]); // "/srcx" only shares a prefix with "/src" and must stay
 });
 
+test("the counts follow every change", () => {
+  const index = new FileIndex();
+  const counts = () => [index.fileCount, index.totalBytes];
+  index.load([["/a", file(10)], ["/d", dir], ["/d/b", file(5)], ["/l", { type: "symlink" }]]);
+  assert.deepEqual(counts(), [3, 15]);
+  index.apply([["/a", file(4)]], []);              // replaced by a smaller one
+  assert.deepEqual(counts(), [3, 9]);
+  index.apply([["/d/c", file(1)]], ["/a"]);
+  assert.deepEqual(counts(), [3, 6]);
+  index.apply([], ["/d", "/gone-already"]);         // a folder goes with what is in it
+  assert.deepEqual(counts(), [1, 0]);
+  index.apply([["/l", file(7)]], []);               // a link replaced by a file
+  assert.deepEqual(counts(), [1, 7]);
+  index.apply([], ["/l"]);
+  assert.deepEqual(counts(), [0, 0]);
+});
+
+test("many deletions at once are one pass, and only take what is under them", () => {
+  const index = new FileIndex();
+  const puts = [["/keep", dir], ["/drop", dir], ["/dropped", file(1)]];
+  for (let i = 0; i < 5000; i++) puts.push([`/drop/f${i}`, file(1)], [`/keep/f${i}`, file(1)]);
+  index.apply(puts, []);
+  const t = performance.now();
+  index.apply([], Array.from({ length: 5000 }, (_, i) => `/drop/f${i}`).concat(["/drop"]));
+  assert.ok(performance.now() - t < 500, `took ${(performance.now() - t).toFixed(0)} ms`);
+  assert.equal(index.fileCount, 5001); // the 5000 under /keep and /dropped, which only shares a prefix
+  assert.equal(index.get("/drop"), undefined);
+  assert.ok(index.get("/dropped") && index.get("/keep/f4999"));
+});
+
 test("a rename arrives as a delete of the old path and puts under the new one", () => {
   const index = new FileIndex();
   index.apply([["/old", dir], ["/old/f", file(1)]], []);

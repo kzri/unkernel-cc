@@ -23,6 +23,7 @@
       <input id="key" type="password" placeholder="sk-ant-&hellip;" autocomplete="off" spellcheck="false" autocapitalize="off">
       <button id="key-show" type="button" class="ghost" aria-pressed="false" aria-controls="key">Show</button>
     </div>
+    <p class="hint">The key stays in this page and is sent only to api.anthropic.com.</p>
     <label class="check"><input id="remember" type="checkbox" checked> Save key in this browser (unencrypted)</label>
     <button id="go" class="primary">Start</button>
     <button id="skip" type="button" class="ghost" hidden>Start without checking</button>
@@ -38,10 +39,17 @@
 <div id="app">
   <main id="panes">
     <section id="claude-pane" class="pane" aria-label="Claude Code">
-      <div id="term" class="term"></div>
-      <div id="starting" class="overlay quiet" hidden><p><i class="spinner" aria-hidden="true"></i>Starting Claude Code&hellip;</p></div>
-      <div id="ended" class="overlay" hidden>
-        <div class="card small"><p>Claude Code has exited.</p><button id="again" class="primary">Restart</button></div>
+      <header class="pane-head">
+        <span class="title">Claude Code</span><span id="claude-title" class="subtitle"></span><span class="grow"></span>
+        <button id="restart" class="ghost" title="Start Claude Code again (files are kept)">Restart</button>
+        <button id="side-toggle" class="ghost" aria-pressed="true" aria-controls="side" title="Show or hide the files and the shell">Hide panel</button>
+      </header>
+      <div class="pane-body">
+        <div id="term" class="term"></div>
+        <div id="starting" class="overlay quiet" hidden><p><i class="spinner" aria-hidden="true"></i>Starting Claude Code&hellip;</p></div>
+        <div id="ended" class="overlay" hidden>
+          <div class="card small"><p>Claude Code has exited.</p><button id="again" class="primary">Restart</button></div>
+        </div>
       </div>
     </section>
     <div id="split-x" class="splitter x" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" tabindex="0"></div>
@@ -51,6 +59,7 @@
           <span class="title">Files</span><code>~/work</code><span class="grow"></span>
           <button id="upload" class="ghost" title="Upload files into ~/work (or drop them on this panel)">Upload</button>
           <button id="download-all" class="ghost" title="Download ~/work as a .tar.gz">Download all</button>
+          <button id="wipe" class="ghost" title="Delete everything in ~/work">Clear</button>
           <input id="upload-input" type="file" multiple hidden>
         </header>
         <div class="pane-body" id="files-body">
@@ -62,9 +71,10 @@
             <div class="viewer-head">
               <button id="viewer-back" type="button" class="ghost" aria-label="Back to the file list">&larr; Files</button>
               <b id="viewer-name"></b><span id="viewer-size" class="muted"></span>
+              <button id="viewer-copy" type="button" class="ghost" title="Copy the text of this file">Copy</button>
               <button id="viewer-save" type="button" class="ghost">Download</button>
             </div>
-            <pre id="viewer-text" tabindex="0"></pre>
+            <div id="viewer-text" class="code" tabindex="0"></div>
             <div id="viewer-image" hidden><img id="viewer-img" alt=""></div>
           </div>
           <div id="drop-hint" hidden>Drop to upload into ~/work</div>
@@ -84,8 +94,6 @@
     <span id="st-note" class="item note" role="status" aria-live="polite"></span>
     <span class="grow"></span>
     <span id="st-version" class="item muted"></span>
-    <button id="restart" class="ghost" title="Start Claude Code again (files are kept)">Restart</button>
-    <button id="wipe" class="ghost" title="Delete everything in ~/work">Clear files</button>
     <button id="forget" class="ghost" title="Forget the saved key and return to the key screen">Sign out</button>
   </footer>
 </div>
