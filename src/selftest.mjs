@@ -69,6 +69,8 @@ export async function runSelftest(suite, app) {
       check("the key field is emptied", $("key").value === "");
       await sleep(600);
       check("the status bar says Ready", $("st-state").dataset.state === "ready", $("st-state-text").textContent);
+      const asksBeforeLeaving = () => { const e = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
+      check("with nothing to lose, the tab closes without a question", !asksBeforeLeaving());
       // A prompt goes through the bridge and the reply is shown
       const from = out.claude.length, calls = app.bridgeLog.length;
       app.claude.write("say pong"); await sleep(300);
@@ -79,6 +81,7 @@ export async function runSelftest(suite, app) {
       check("the streamed reply is shown", Number.isFinite(reply));
       await sleep(400);
       check("the status bar reports the API call", /API 200 in .+ request/.test($("st-api").textContent), $("st-api").textContent);
+      check("once there is a conversation, the browser asks before the tab is closed", asksBeforeLeaving());
       // The tool loop: the mock asks for a shell command, Claude Code runs it (it needs bash for that) and reports back
       const seen = replyId();
       app.claude.write("mock-tool: echo $((6*7)) > tool.txt"); await sleep(300); app.claude.write("\r");
@@ -204,6 +207,16 @@ export async function runSelftest(suite, app) {
       await write("claude", "\x1b]0;\u2733 Claude Code\x07"); await sleep(100);
       check("the plain name is not repeated there", $("claude-title").textContent === "" && document.title === "\u2733 Claude Code · unkernel-cc", `${$("claude-title").textContent}|${document.title}`);
       check("the terminals let Option (Shift elsewhere) select text while a program tracks the mouse", app.terms.claude.options.macOptionClickForcesSelection === true);
+      // A file dropped on Claude Code: uploaded, and its path put into the prompt
+      const dropped = new DataTransfer();
+      dropped.items.add(new File(["dropped\n"], "drop me.txt"));
+      const from = out.claude.length;
+      $("claude-pane").dispatchEvent(new DragEvent("dragenter", { dataTransfer: dropped, bubbles: true, cancelable: true }));
+      check("dragging a file over Claude Code shows where it will go", visible("claude-drop"), $("claude-drop").textContent);
+      $("claude-pane").dispatchEvent(new DragEvent("drop", { dataTransfer: dropped, bubbles: true, cancelable: true }));
+      const named = await until("claude", /drop\\?\s*me\.txt/, 8000, from);
+      check("a file dropped on Claude Code is uploaded and named in the prompt", Number.isFinite(named) && (await app.machine.exec("cat 'drop me.txt'")) === "dropped" && !visible("claude-drop"), out.claude.slice(from).trim().slice(-160));
+      await app.machine.exec("rm -f 'drop me.txt'");
     }
 
     else if (suite === "many") { // a work folder with thousands of files

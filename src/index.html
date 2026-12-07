@@ -50,6 +50,7 @@
         <div id="ended" class="overlay" hidden>
           <div class="card small"><p>Claude Code has exited.</p><button id="again" class="primary">Restart</button></div>
         </div>
+        <div id="claude-drop" class="drop-hint" hidden>Drop to upload into ~/work and name in the prompt</div>
       </div>
     </section>
     <div id="split-x" class="splitter x" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" tabindex="0"></div>
@@ -77,7 +78,7 @@
             <div id="viewer-text" class="code" tabindex="0"></div>
             <div id="viewer-image" hidden><img id="viewer-img" alt=""></div>
           </div>
-          <div id="drop-hint" hidden>Drop to upload into ~/work</div>
+          <div id="drop-hint" class="drop-hint" hidden>Drop to upload into ~/work</div>
         </div>
       </section>
       <div id="split-y" class="splitter y" role="separator" aria-orientation="horizontal" aria-label="Resize the shell" tabindex="0"></div>

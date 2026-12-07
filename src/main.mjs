@@ -13,7 +13,7 @@ import { tabTitle } from "./osc.mjs";
 import { runSelftest } from "./selftest.mjs";
 import { savedKey, savedLayout, WorkStore } from "./store.mjs";
 import { createTerminal } from "./terminal.mjs";
-import { API } from "./vm.mjs";
+import { API, WORK } from "./vm.mjs";
 
 const params = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
@@ -283,28 +283,45 @@ $("download-all").addEventListener("click", async () => {
   catch (err) { console.error(err); note(`Could not make the archive: ${err?.message ?? err}`, { warn: true, ms: 8000 }); }
   finally { $("download-all").disabled = false; }
 });
-// Uploads: the button, or files dropped on the panel
+// Uploads: the button, or files dropped on a panel. Returns the names the files got in ~/work.
 async function upload(fileList) {
+  const names = [];
   for (const file of fileList) {
     let bytes;
     try { bytes = new Uint8Array(await file.arrayBuffer()); } catch { continue; } // a dropped folder cannot be read as a file
-    await machine.putFile("/" + file.name.replace(/[\/\\\0]/g, "_"), bytes);
+    const name = file.name.replace(/[\/\\\0]/g, "_");
+    await machine.putFile("/" + name, bytes);
+    names.push(name);
   }
+  if (names.length) note(`Uploaded ${names.length} file${names.length === 1 ? "" : "s"} to ~/work`);
+  else if (fileList.length) note("Folders can't be uploaded. Drop the files inside instead.", { warn: true, ms: 6000 });
+  return names;
 }
 $("upload").addEventListener("click", () => $("upload-input").click());
 $("upload-input").addEventListener("change", async () => { await upload($("upload-input").files); $("upload-input").value = ""; });
-const hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes("Files");
-let dragDepth = 0;
-const pane = $("files-pane");
-pane.addEventListener("dragenter", (e) => { if (hasFiles(e)) { dragDepth++; $("drop-hint").hidden = false; e.preventDefault(); } });
-pane.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
-pane.addEventListener("dragleave", () => { if (dragDepth && !--dragDepth) $("drop-hint").hidden = true; });
-pane.addEventListener("drop", async (e) => {
-  if (!hasFiles(e)) return;
-  e.preventDefault();
-  dragDepth = 0; $("drop-hint").hidden = true;
-  if (machine) await upload(e.dataTransfer.files);
+// A panel that takes dropped files: shows its hint while files are dragged over it, then uploads them.
+function dropZone(panel, hint, after = () => {}) {
+  const hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes("Files");
+  let depth = 0;
+  panel.addEventListener("dragenter", (e) => { if (hasFiles(e)) { depth++; hint.hidden = false; e.preventDefault(); } });
+  panel.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+  panel.addEventListener("dragleave", () => { if (depth && !--depth) hint.hidden = true; });
+  panel.addEventListener("drop", async (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    depth = 0; hint.hidden = true;
+    if (machine) after(await upload(e.dataTransfer.files));
+  });
+}
+dropZone($("files-pane"), $("drop-hint"));
+// Dropped on Claude Code, the files' paths also go into the prompt, as a terminal does with a dropped file.
+dropZone($("claude-pane"), $("claude-drop"), (names) => {
+  if (!names.length || !claude) return;
+  claudeTerm.term.paste(names.map((name) => `${WORK}/${name}`.replace(/[^\w@%+=:,.\/-]/g, "\\$&")).join(" ") + " ");
+  claudeTerm.term.focus();
 });
+let leaving = false;
+const leave = () => { leaving = true; location.reload(); }; // the page's own reloads: no question asked
 let armed = 0;
 $("wipe").addEventListener("click", async () => { // takes two presses, to guard against a slip
   if (!armed) {
@@ -314,7 +331,7 @@ $("wipe").addEventListener("click", async () => { // takes two presses, to guard
     return;
   }
   await store.clear();
-  location.reload();
+  leave();
 });
 
 // ---- Terminals: Claude Code on the left, a shell at the bottom right. Both are open from the start, under the key screen ----
@@ -510,9 +527,13 @@ if (savedKey.get()) {
   $("go").focus();
 } else $("key").focus();
 
-$("forget").addEventListener("click", () => { // back to the key screen
-  savedKey.clear();
-  location.reload();
+$("forget").addEventListener("click", () => { savedKey.clear(); leave(); }); // back to the key screen
+// Closing or reloading the tab ends the session: the conversation is not kept, and a file still being saved would be
+// lost. Have the browser ask first when there is something to lose (not for the page's own reloads).
+window.addEventListener("beforeunload", (e) => {
+  if (leaving || !(status.requests || status.inflight || status.save === "saving")) return;
+  e.preventDefault();
+  e.returnValue = "";
 });
 renderStatus();
 
