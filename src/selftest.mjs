@@ -48,6 +48,7 @@ export async function runSelftest(suite, app) {
       if (app.params.get("start") === "cold") check("asked to start cold: the machine boots and Claude Code is started", start === "booted", start);
       else check("a snapshot in the build is resumed (or there is none)", note === "", `${start}; ${note}`);
       check("the trust prompt is not shown", !/trust\s*this\s*folder/.test(out.claude));
+      if (start === "restored" && app.machine.mode === "worker") check("the snapshot went to the worker while the page was still loading", app.timeline.earlySent < app.timeline.scriptStart, `handed over at ${Math.round(app.timeline.earlySent)} ms, page script at ${Math.round(app.timeline.scriptStart)} ms`);
       if (start === "restored") check("a resumed Claude Code is ready as soon as it is taken over", app.timeline.claudeReady - app.timeline.launched < 100, `${Math.round(app.timeline.claudeReady - app.timeline.launched)} ms after the launch`);
       for (const t = performance.now(); performance.now() - t < 3000 && !/Ready/.test($("boot").textContent);) await sleep(50);
       check("startup progress reports Ready once the input screen is drawn", /Ready/.test($("boot").textContent), $("boot").textContent);
@@ -91,6 +92,8 @@ export async function runSelftest(suite, app) {
 
     else if (suite === "gate") { // the key screen once everything behind it is ready (also used for screenshots)
       check("Claude Code is ready behind the key screen", Number.isFinite(await ready()) && visible("gate"));
+      check("a snapshot in the build is resumed (or there is none)", app.machine.info.note === "", `${app.machine.info.start}; ${app.machine.info.note}`);
+      if (app.params.get("early") === "0") check("without the early start, the page hands everything to the worker itself", app.timeline.earlyStart === undefined && app.machine.mode === "worker", `mode ${app.machine.mode}`);
       await waitFor(() => /Ready/.test($("boot").textContent));
       check("startup progress reports Ready", /Ready/.test($("boot").textContent) && $("boot-bar").style.width === "100%", $("boot").textContent);
       if (app.params.get("fill")) { $("key").value = "sk-ant-example-key-0123456789"; $("msg").textContent = "Saved key loaded. Press Start."; }

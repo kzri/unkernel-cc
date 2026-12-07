@@ -2,16 +2,18 @@
 // and sets up the bridge to the API (bridge.mjs). Works the same on the page thread, inside a Web Worker and under Node.
 import { createKernel, decodeSnapshot, encodeSnapshot, MemoryFs } from "unkernel"; // the web build in the browser, the Node build under Node
 import { apiBridge, BRIDGE_LISTEN, BRIDGE_URL, mockApi } from "./bridge.mjs";
-import { LazyDisk, parseImage } from "./lazy-disk.mjs";
+import { gunzip, LazyDisk, parseImage } from "./lazy-disk.mjs";
 import { DEVICE_ATTRIBUTES_ANSWER, DEVICE_ATTRIBUTES_QUERY, packSnapshot, terminalPrelude, unpackSnapshot } from "./snapshot.mjs";
 
 export const API = "https://api.anthropic.com";
 export const WORK = "/home/user/work";
 
-// parts: { kernel, distro, disk, snapshot? }, each a Uint8Array. disk is an image in the format of lazy-disk.mjs and
-// stays packed. snapshot (optional, see snapshot.mjs) is a saved machine with Claude Code already started:
-// when it belongs to this disk the machine is resumed from it instead of booting, and the first spawn("claude") takes
-// over the Claude Code that is already running. If it cannot be used, the machine boots as it does without one.
+// parts: { kernel, distro, disk, snapshot? }, each a Uint8Array. kernel and distro may be gzipped (the page embeds
+// them so). disk is an image in the format of lazy-disk.mjs and stays packed. snapshot (optional, see snapshot.mjs)
+// is a saved machine with Claude Code already started: when it belongs to this disk the machine is resumed from it
+// instead of booting, and the first spawn("claude") takes over the Claude Code that is already running. If it cannot
+// be used, the machine boots as it does without one. In place of the snapshot's bytes, parts.snapshot may be what
+// prepareSnapshot() made of them, or the promise of that.
 // (scripts/mkdisk.mjs passes a writable disk device as parts.disk instead, and calls snapshot() to make that file.)
 // The work folder (~/work) lives in this thread's memory (MemoryFs) and is mounted into the guest.
 //   files:    what to put there at start: a list of [path, { type: "dir" | "file" | "symlink", mode, data, target }], parents first
@@ -58,7 +60,7 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
   work.onChange((c) => { mark(c.path); if (c.type === "rename") markTree(c.to); });
 
   // ---- The machine ----
-  const image = parts.distro;
+  const [kernel, image] = await Promise.all([inflated(parts.kernel), inflated(parts.distro)]);
   const distroState = { name: "alpine", identity: `unkernel-cc:alpine:${image.length}`, gen: 1 }; // read-only: it never changes
   const distro = {
     size: image.length, readOnly: true,
@@ -72,7 +74,7 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
   const diskImage = parts.disk instanceof Uint8Array ? parseImage(parts.disk) : null;
   const openDisk = () => (diskImage ? new LazyDisk(diskImage, { ...test.disk, identity: diskImage.buildId ? diskIdentity(diskImage.buildId) : null }) : parts.disk);
   const options = (disk) => ({
-    kernel: parts.kernel, distro, disks: [disk],
+    kernel, distro, disks: [disk],
     mounts: test.workOnDisk ? {} : { [WORK]: work }, // test.workOnDisk: keep ~/work on the guest's disk instead (for comparison; nothing is saved)
     commands: { "api-bridge": apiBridge({ upstream: API, getKey: () => key, log: onBridge, ...(test.fetchImpl ? { fetchImpl: test.fetchImpl } : test.mock ? { fetchImpl: mockApi() } : {}) }) },
     log,
@@ -86,24 +88,20 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
   const defaults = !(test.cold || test.settings || test.askTrust || test.memoryMiB || test.kernel || test.workOnDisk || Object.keys(test.env ?? {}).length);
   if (parts.snapshot && diskImage?.buildId && defaults) {
     try {
-      const saved = unpackSnapshot(parts.snapshot);
-      if (saved.buildId !== diskImage.buildId) throw new Error("it was taken on another disk image");
-      const prelude = saved.prelude.slice();
-      const state = await saved.readState(); // about 290 MB
-      // unkernel's decoder copies the guest's memory into an array of its own and remembers which parts have content
-      // (the restore then touches only those). The other fields may still point into `state`, and the kernel keeps
-      // the snapshot object: decode them again from a copy, then free `state` (detaching it frees it at once).
-      const { memory, ...rest } = decodeSnapshot(state);
-      const restore = decodeSnapshot(encodeSnapshot({ ...rest, memory: new Uint8Array(0) }));
-      restore.memory = memory;
-      state.buffer.transfer?.(0);
+      const wrongDisk = (buildId) => { if (buildId !== diskImage.buildId) throw new Error("it was taken on another disk image"); };
+      if (parts.snapshot instanceof Uint8Array) wrongDisk(unpackSnapshot(parts.snapshot).buildId); // before the work of unpacking it
+      const { buildId, prelude, restore } = await (parts.snapshot instanceof Uint8Array ? prepareSnapshot(parts.snapshot) : parts.snapshot);
+      wrongDisk(buildId);
       disk = openDisk();
       vm = await createKernel({ ...options(disk), restore });
       warm = { session: restore.ttys?.[0], prelude };
       if (!warm.session) warm = null;
       // The kernel keeps the snapshot object it was given, and with it a second copy of the guest's memory (about
-      // 290 MB; measured: 330 MB less in the browser without it). The memory is in the machine now: let go of it.
+      // 290 MB; measured: 330 MB less in the browser without it). The memory is in the machine now: let go of it,
+      // and free it at once instead of whenever the garbage collector gets to it (detaching does that).
+      const copy = restore.memory;
       restore.memory = new Uint8Array(0);
+      copy.buffer.transfer?.(0);
     } catch (err) {
       note = `the snapshot was not used: ${err?.message ?? err}`;
       console.warn(`unkernel-cc: ${note}; booting instead`);
@@ -269,6 +267,25 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
     },
   };
 }
+
+// The long part of resuming a snapshot, which needs neither the kernel nor the disk: unpack the container and
+// inflate the saved machine (about 290 MB). The page has this done while it is still loading (early.mjs, worker.mjs).
+export async function prepareSnapshot(bytes) {
+  const saved = unpackSnapshot(bytes);
+  const prelude = saved.prelude.slice();
+  const state = await saved.readState();
+  // unkernel's decoder copies the guest's memory into an array of its own and remembers which parts have content
+  // (the restore then touches only those). The other fields may still point into `state`, and the kernel keeps
+  // the snapshot object: decode them again from a copy, then free `state` (detaching it frees it at once).
+  const { memory, ...rest } = decodeSnapshot(state);
+  const restore = decodeSnapshot(encodeSnapshot({ ...rest, memory: new Uint8Array(0) }));
+  restore.memory = memory;
+  state.buffer.transfer?.(0);
+  return { buildId: saved.buildId, prelude, restore };
+}
+
+// The kernel and the Alpine image as the page embeds them are gzipped; unpacked here, off the page's thread.
+const inflated = async (part) => { const bytes = await part; return bytes[0] === 0x1f && bytes[1] === 0x8b ? gunzip(bytes) : bytes; };
 
 // The guest's memory. A snapshot fixes it: the page resumes with what the snapshot was taken with.
 const MEMORY_MIB = 2048;

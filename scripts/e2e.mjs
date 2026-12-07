@@ -28,12 +28,13 @@ const SUITES = {
   inline: [`selftest=smoke&${offline}&mode=inline`], // the fallback without a Worker
   cold: [`selftest=smoke&${offline}&start=cold`],    // without the snapshot: boot Linux and start Claude Code
   aged: [`selftest=smoke&${offline}&clockAhead=${40 * 86400}`], // as if the build were 40 days old
+  late: [`selftest=gate&${offline}&early=0`],         // without starting the worker while the page loads
   gate: [`selftest=gate&${offline}&fill=1`],
   demo: [`selftest=demo&${offline}${process.env.VIEW ? `&view=${encodeURIComponent(process.env.VIEW)}` : ""}`],
   live: ["selftest=live"],
   perf: [`selftest=perf&${offline}`],
 };
-const DEFAULT = ["smoke", "layout", "files", "persist", "pause", "inline", "cold", "aged"];
+const DEFAULT = ["smoke", "layout", "files", "persist", "pause", "inline", "cold", "aged", "late"];
 
 // Open the page with `query` in a fresh browser on `profile`, wait for its self-test and return the result.
 async function load(query, profile, shot) {

@@ -7,7 +7,7 @@ import { fetchDistro } from "unkernel";
 import { mockApi } from "../src/bridge.mjs";
 import { LazyDisk, buildImage, parseImage } from "../src/lazy-disk.mjs";
 import { DEVICE_ATTRIBUTES_QUERY, packSnapshot, terminalPrelude, unpackSnapshot } from "../src/snapshot.mjs";
-import { createMachine, diskIdentity } from "../src/vm.mjs";
+import { createMachine, diskIdentity, prepareSnapshot } from "../src/vm.mjs";
 
 after(() => { setTimeout(() => process.exit(0), 100).unref(); }); // a kernel keeps the process alive otherwise
 const enc = new TextEncoder(), dec = new TextDecoder();
@@ -154,6 +154,27 @@ test("a snapshot of another disk is not used: the machine boots instead", { skip
   assert.equal(machine.info.start, "booted");
   assert.match(machine.info.note, /another disk image/);
   assert.equal(await machine.exec("echo up"), "up");
+});
+
+// The page unpacks the snapshot ahead of time, in the worker, while it is still loading the disk (early.mjs).
+test("a snapshot unpacked ahead of time is resumed just the same", { skip: !built && "run npm run disk first" }, async () => {
+  const all = await parts();
+  const ahead = prepareSnapshot(all.snapshot); // not awaited: the machine takes the promise
+  const machine = await createMachine({ ...all, snapshot: ahead }, { test: { mock: true } });
+  assert.deepEqual([machine.info.start, machine.info.note], ["restored", ""]);
+  assert.equal((await ahead).restore.memory.length, 0, "the copy of the guest's memory is let go once the machine has it");
+  const claude = await machine.spawn("claude", { cols: 100, rows: 30 }, () => {}, () => {});
+  assert.equal(claude.resumed, true);
+  claude.kill();
+});
+
+test("if unpacking ahead of time failed, the machine boots instead and says why", { skip: !built && "run npm run disk first" }, async () => {
+  const all = await parts();
+  const failed = prepareSnapshot(all.snapshot.subarray(0, 5000)); // cut short
+  failed.catch(() => {});
+  const machine = await createMachine({ ...all, snapshot: failed }, { test: { mock: true } });
+  assert.equal(machine.info.start, "booted");
+  assert.match(machine.info.note, /not used: .*cut short/);
 });
 
 test("asked to start cold, the snapshot is left alone", { skip: !built && "run npm run disk first" }, async () => {

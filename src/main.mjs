@@ -285,14 +285,17 @@ document.addEventListener("visibilitychange", () => {
 
 // ---- Start in the background: Linux, then Claude Code and the shell, while the user deals with the key ----
 const started = (async () => {
+  const early = window.__early?.worker ? window.__early : null; // the worker early.mjs started while the page was loading
+  if (early) { early.closed = true; Object.assign(timeline, { earlyStart: early.startedAt, earlySent: early.sentAt || undefined }); }
   const [parts, files] = await Promise.all([unpackParts(), store.open()]);
+  for (const id of early?.sent ? ["disk"] : ["kernel", "distro", "disk"]) if (!parts[id]) throw new Error(`this page has no embedded "${id}"`);
   timeline.unpacked = performance.now();
   index.load(files);
   renderTree(); renderStatusSoon();
   setBoot("Starting Linux…", 35);
   setPhase("starting", "Starting Linux");
   const workerSource = INLINE ? null : $("worker-src")?.textContent;
-  machine = await startMachine(parts, { files, test: TEST, onBridge, onFiles }, workerSource);
+  machine = await startMachine(parts, { files, test: TEST, onBridge, onFiles }, workerSource, INLINE ? null : early);
   timeline.machineReady = performance.now();
   $("st-version").textContent = `Claude Code ${machine.info.claudeVersion} · Linux ${machine.info.kernelVersion}`;
   setBoot("Starting Claude Code…", 60);

@@ -1,14 +1,26 @@
 // Runs the Linux inside a Web Worker, on a different thread from the page (rendering, key input), so neither blocks the other.
 // It talks to the page through postMessage only: calls ({ id, method, args }) answered with { id, value } or { id, error },
 // and events ({ event, ... }) for terminal output, API calls and work folder changes. machine.mjs is the other end.
-import { createMachine } from "./vm.mjs";
+import { createMachine, prepareSnapshot } from "./vm.mjs";
 
 let machine = null;
+let early = null;        // parts that came ahead of boot (prepare)
 const procs = new Map(); // terminal id -> running program
+const u8 = (buffer) => new Uint8Array(buffer);
 
 const methods = {
+  // The page calls this while it is still loading (early.mjs): the kernel, the Alpine image and the snapshot are
+  // there, the Claude Code disk is not. Start on what takes long, unpacking the saved machine; boot waits for it.
+  prepare({ kernel, distro, snapshot }) {
+    early = { kernel: u8(kernel), distro: u8(distro), snapshot: prepareSnapshot(u8(snapshot)) };
+    early.snapshot.catch(() => {}); // a failure is reported by boot, which then starts the machine without it
+  },
   async boot({ kernel, distro, disk, snapshot, files, test }) {
-    const parts = { kernel: new Uint8Array(kernel), distro: new Uint8Array(distro), disk: new Uint8Array(disk), ...(snapshot ? { snapshot: new Uint8Array(snapshot) } : {}) };
+    const parts = {
+      kernel: kernel ? u8(kernel) : early?.kernel, distro: distro ? u8(distro) : early?.distro, disk: u8(disk),
+      ...(snapshot ? { snapshot: u8(snapshot) } : early ? { snapshot: early.snapshot } : {}),
+    };
+    early = null;
     machine = await createMachine(parts, {
       files, test,
       onBridge: (entry) => postMessage({ event: "bridge", entry }),

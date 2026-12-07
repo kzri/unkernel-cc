@@ -5,12 +5,14 @@ import { createMachine } from "./vm.mjs";
 // parts: { kernel, distro, disk, snapshot? } (Uint8Arrays; they are handed over to the worker and unusable here afterwards)
 // options: { files, test, onBridge(entry), onFiles(puts, dels) }
 // workerSource: the worker script as text, or null to run on the page thread
-export async function startMachine(parts, options, workerSource) {
-  if (workerSource) {
+// early: the worker that early.mjs started while the page was loading, if it did. When early.sent is set, that worker
+//        has the kernel, the Alpine image and the snapshot already, and parts holds only the disk.
+export async function startMachine(parts, options, workerSource, early = null) {
+  if (workerSource || early) {
     try {
-      return await inWorker(parts, options, workerSource);
+      return await inWorker(parts, options, workerSource, early);
     } catch (err) {
-      if (parts.kernel.buffer.byteLength === 0) throw err; // the data is with the worker already: nothing to fall back on
+      if (early?.sent || parts.disk.buffer.byteLength === 0) throw err; // the data is with the worker already: nothing to fall back on
       console.warn("The worker could not start; running on the page thread instead:", err);
     }
   }
@@ -18,10 +20,10 @@ export async function startMachine(parts, options, workerSource) {
   return { ...machine, mode: "inline" };
 }
 
-async function inWorker(parts, { files, test, onBridge, onFiles }, source) {
+async function inWorker(parts, { files, test, onBridge, onFiles }, source, early) {
   // A classic worker from a blob: URL. A page opened from file:// cannot start a module worker this way.
-  const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
-  const worker = new Worker(url);
+  const url = early ? null : URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+  const worker = early ? early.worker : new Worker(url);
   const calls = new Map();     // call id -> { resolve, reject }
   const terminals = new Map(); // terminal id -> { onOutput, onEnded }
   let lastId = 0;
@@ -52,6 +54,10 @@ async function inWorker(parts, { files, test, onBridge, onFiles }, source) {
     calls.set(id, { resolve, reject });
     worker.postMessage({ id, method, args }, transfer);
   });
+  if (early) { // what the worker said before this took over
+    if (early.error) worker.onerror({ message: early.error });
+    for (const m of early.messages.splice(0)) worker.onmessage({ data: m });
+  }
 
   try {
     await whenReady;
@@ -60,7 +66,7 @@ async function inWorker(parts, { files, test, onBridge, onFiles }, source) {
     throw err;
   } finally {
     clearTimeout(timer);
-    URL.revokeObjectURL(url);
+    if (url) URL.revokeObjectURL(url);
   }
   const buffers = Object.fromEntries(Object.entries(parts).map(([name, bytes]) => [name, bytes.buffer]));
   const info = await call("boot", [{ ...buffers, files, test }], Object.values(buffers)); // transferred, not copied (about 270 MB)

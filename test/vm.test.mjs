@@ -2,7 +2,7 @@
 // Run with: node --experimental-wasm-jspi --test
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { BRIDGE_URL } from "../src/bridge.mjs";
 import { createMachine, WORK } from "../src/vm.mjs";
 import { eventually, sleep, testParts } from "./support.mjs";
@@ -32,7 +32,9 @@ before(async () => {
     ["/kept/run.sh", { type: "file", mode: 0o755, data: new TextEncoder().encode("#!/bin/sh\necho ran\n") }],
     ["/kept/link", { type: "symlink", target: "run.sh" }],
   ];
-  machine = await createMachine(await testParts(), {
+  const parts = await testParts();
+  // The kernel and the Alpine image gzipped, as the page hands them over (the snapshot tests pass them unpacked).
+  machine = await createMachine({ ...parts, kernel: new Uint8Array(gzipSync(parts.kernel)), distro: new Uint8Array(gzipSync(parts.distro)) }, {
     files: initial,
     onFiles: (puts, dels) => batches.push([puts, dels]),
     onBridge: (e) => bridge.push(e),

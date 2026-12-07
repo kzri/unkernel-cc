@@ -5,7 +5,9 @@
 //  <!-- build:style -->    the xterm CSS + src/style.css
 //  <!-- build:scripts -->  the embedded data as base64 (kernel and Alpine gzipped; the Claude Code disk and the
 //                          snapshot of the started machine, if there is one, are packed already) and
-//                          src/worker.mjs and src/main.mjs, each bundled into one script
+//                          src/worker.mjs, src/early.mjs and src/main.mjs, each bundled into one script.
+//                          The order matters: the browser reads the file front to back, and early.mjs starts
+//                          resuming the snapshot as soon as it has been read, before the disk (most of the file).
 import { gzipSync } from "node:zlib";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -29,6 +31,7 @@ const pageJs = await bundle("src/main.mjs");
 // They are for features not used here (a kernel in a separate file, GL), so a placeholder that parses is enough.
 // The format is classic (iife): a page opened from file:// cannot start a module Worker from a blob: URL.
 const workerJs = await bundle("src/worker.mjs", { format: "iife", define: { "import.meta.url": JSON.stringify("https://unkernel.invalid/") } });
+const earlyJs = await bundle("src/early.mjs", { format: "iife" });
 
 // ---- Split the template at the markers ----
 const template = readFileSync(root("src/index.html"), "utf8");
@@ -51,11 +54,12 @@ const embed = async (id, bytes) => {
   await put(`</script>\n`);
 };
 await put(`${head}<style>\n${css}</style>\n${body}`);
+await put(`<script type="text/plain" id="worker-src">${workerJs}</script>\n`);
 await embed("kernel", gzipSync(readFileSync(root("node_modules/unkernel/dist/unkernel.wasm")), { level: 9 }));
 await embed("distro", gzipSync(readFileSync(await fetchDistro("alpine")), { level: 9 })); // the Alpine image distributed by unkernel (downloaded on first use)
-await embed("disk", readFileSync(DISK)); // packed in chunks already (src/lazy-disk.mjs)
 if (existsSync(SNAPSHOT)) await embed("snapshot", readFileSync(SNAPSHOT)); // packed already; the page checks that it belongs to this disk
-await put(`<script type="text/plain" id="worker-src">${workerJs}</script>\n`);
+await put(`<script>${earlyJs}</script>\n`); // runs here, with the disk still to come
+await embed("disk", readFileSync(DISK)); // packed in chunks already (src/lazy-disk.mjs)
 await put(`<script type="module">${pageJs}</script>\n${tail}`);
 await new Promise((done) => w.end(done));
 console.log(`dist/unkernel-cc.html: ${(statSync(OUT).size / 1e6).toFixed(1)} MB${existsSync(SNAPSHOT) ? "" : " (no snapshot: Claude Code starts cold)"}`);
