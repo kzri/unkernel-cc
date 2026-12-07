@@ -109,11 +109,15 @@ export function mockApi({ deltas = 300, intervalMs = 25 } = {}) {
   const enc = new TextEncoder();
   const ev = (o) => enc.encode(`event: ${o.type}\ndata: ${JSON.stringify(o)}\n\n`);
   const json = (o) => new Response(JSON.stringify(o), { status: 200, headers: { "content-type": "application/json" } });
+  let replies = 0;
   return async (url, init) => {
     let body = {};
     try { body = JSON.parse(new TextDecoder().decode(init.body)); } catch { /* no body */ }
     if (new URL(url).pathname.endsWith("/count_tokens")) return json({ input_tokens: 10 });
-    const base = { id: "msg_mock", type: "message", role: "assistant", model: body.model ?? "mock" };
+    // Every reply is a message of its own, as with the real API. Claude Code joins replies that share an id into one
+    // message: with a fixed id, a second "mock-tool" prompt in a conversation was sent with the results of all tool
+    // calls so far, the mock read it as a new request for a command, and Claude Code ran that command without end.
+    const base = { id: `msg_mock${++replies}`, type: "message", role: "assistant", model: body.model ?? "mock" };
     const usage = { input_tokens: 10, output_tokens: 1 };
     if (!body.stream) return json({ ...base, content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", stop_sequence: null, usage });
     const n = /haiku/.test(body.model ?? "") ? 3 : deltas;
@@ -127,7 +131,7 @@ export function mockApi({ deltas = 300, intervalMs = 25 } = {}) {
       async start(c) {
         c.enqueue(ev({ type: "message_start", message: { ...base, content: [], stop_reason: null, stop_sequence: null, usage } }));
         if (command) {
-          c.enqueue(ev({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: `toolu_mock${id}`, name: "Bash", input: {} } }));
+          c.enqueue(ev({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: `toolu_mock${replies}`, name: "Bash", input: {} } }));
           c.enqueue(ev({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify({ command, description: "mock tool call" }) } }));
           c.enqueue(ev({ type: "content_block_stop", index: 0 }));
           c.enqueue(ev({ type: "message_delta", delta: { stop_reason: "tool_use", stop_sequence: null }, usage: { output_tokens: 1 } }));

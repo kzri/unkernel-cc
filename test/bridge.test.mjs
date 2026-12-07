@@ -119,6 +119,31 @@ test("mockApi: a streaming request gets a well-formed event stream, numbered by 
   assert.match(text, /^r3w0 r3w1 r3w2 r3w3 \nEND-OF-MOCK-3$/);
 });
 
+// Claude Code joins replies that share a message id into one message. With one id for all replies, a conversation
+// with two tool calls came back with both results and the prompt in its last message, and the mock asked for the
+// command again without end.
+test("mockApi: a tool call and the reply to its result are messages of their own", async () => {
+  const api = mockApi({ deltas: 1, intervalMs: 1 });
+  const tools = [{ name: "Bash" }];
+  const ask = async (messages) => {
+    const res = await api("https://x/v1/messages", { body: enc.encode(JSON.stringify({ model: "claude-opus-5-5", stream: true, tools, messages })) });
+    return (await res.text()).trim().split("\n\n").map((block) => JSON.parse(block.split("\n")[1].slice(6)));
+  };
+  const prompt = { role: "user", content: [{ type: "text", text: "mock-tool: seq 1 3" }] };
+  const call = await ask([prompt]);
+  const use = call.find((e) => e.type === "content_block_start").content_block;
+  assert.deepEqual([use.type, use.name], ["tool_use", "Bash"]);
+  assert.deepEqual(JSON.parse(call.find((e) => e.type === "content_block_delta").delta.partial_json).command, "seq 1 3");
+  assert.equal(call.find((e) => e.type === "message_delta").delta.stop_reason, "tool_use");
+  const result = { role: "user", content: [{ type: "tool_result", tool_use_id: use.id, content: "1\n2\n3" }] };
+  const reply = await ask([prompt, { role: "assistant", content: [use] }, result]);
+  assert.equal(reply.find((e) => e.type === "content_block_start").content_block.type, "text", "the result is answered with text, not with another call");
+  const again = await ask([prompt]);
+  const ids = [call, reply, again].map((events) => events[0].message.id);
+  assert.equal(new Set(ids).size, 3, `message ids ${ids}`);
+  assert.notEqual(again.find((e) => e.type === "content_block_start").content_block.id, use.id, "tool calls have ids of their own too");
+});
+
 test("mockApi: non-streaming and token-count requests get JSON", async () => {
   const api = mockApi();
   const message = await (await api("https://x/v1/messages", { body: enc.encode(JSON.stringify({ model: "m", messages: [{}] })) })).json();
