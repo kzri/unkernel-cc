@@ -14,15 +14,18 @@ Unofficial; not affiliated with Anthropic. You need your own Anthropic API key.
 
 ```sh
 npm install
-npm run disk     # build a disk with Claude Code, bash and git on it, and save the started machine (about 70 s; downloads about 400 MB)
+npm run disk     # build a disk with Claude Code, bash and git on it, and save the started machine (about 80 s; downloads about 400 MB)
 npm run build    # write dist/unkernel-cc.html (about 360 MB)
 ```
+
+`npm run disk` keeps the installed disk in `build/install.img` (about 400 MB) and uses it again, so later runs need no network.
 
 Options for `npm run disk`:
 
 - `PACKAGES="bash git python3"` adds other Alpine packages.
 - `CLAUDE_VERSION=x.y.z` installs another version of Claude Code.
-- `SNAPSHOT=0` leaves out the saved machine: the HTML is about 90 MB smaller, and Claude Code takes about 7 s to start instead of about 1.5 s.
+- `SNAPSHOT=0` leaves out the saved machine: the HTML is about 90 MB smaller, and Claude Code takes about 6 s to start instead of about 1 s.
+- `REINSTALL=1` downloads and installs again.
 
 ## Run
 
@@ -31,10 +34,13 @@ Options for `npm run disk`:
 3. Use Claude Code on the left. The right side shows the work folder (`~/work`) and a Linux shell.
 
 - Files in `~/work` are saved in the browser and restored the next time you open the file.
-- **Upload** (or drop files on the Files panel) puts files into `~/work`; **Download all** saves it as a `.tar.gz`. Click a file to view or download it.
-- Drag the dividers to resize the panels (double-click to reset).
-- The status bar shows what Claude Code is doing, the last API call and whether the files are saved.
+- **Upload** (or drop files on the Files panel) puts files into `~/work`; **Download all** saves it as a `.tar.gz`. Files dropped on Claude Code are uploaded and named in the prompt.
+- Click a file to view it. The view follows the file as it changes, and can copy or download it.
+- Text selected in Claude Code is copied to the clipboard. Hold Option (Shift on Windows and Linux) to select with the terminal instead. Links open in a new tab.
+- Drag the dividers to resize the panels (double-click to reset); **Hide panel** gives Claude Code the whole width.
+- The status bar shows what Claude Code is doing, the last API call and whether the files are saved. The tab's title is the one Claude Code sets, with a mark that moves while it works.
 - While the tab is hidden and Claude Code is idle, it is paused to save power; it resumes when the tab is shown again.
+- Closing the tab ends the conversation (the browser asks first); the files stay.
 
 ## Test
 
@@ -49,6 +55,7 @@ node scripts/e2e.mjs live    # the real API with a fake key: expects a 401 (need
 ## Notes
 
 - A saved API key is stored unencrypted in the browser.
+- Only `~/work` is kept between loads. Claude Code's own settings, history and conversations start fresh every time.
 - The page resumes a machine that was saved at build time with Claude Code already running, so every load continues that same Claude Code process (same session ID). The conversation starts empty each time. Add `?start=cold` to the URL to boot and start Claude Code instead.
 - The guest has no network. Only Claude Code's API calls leave the page, straight to `api.anthropic.com`; the key is added on the page side and is never given to the guest.
 - Do not redistribute the built HTML. It contains the Claude Code binary, the Linux kernel (GPL-2.0) and Alpine Linux packages. This repository holds only the source and build steps.
