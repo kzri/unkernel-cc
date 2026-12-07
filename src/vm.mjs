@@ -151,11 +151,20 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1",
     // Claude Code runs commands in bash or zsh only; Alpine's own shell is BusyBox sh. scripts/mkdisk.mjs installs bash.
     SHELL: "/bin/bash",
-    // Turn off the JIT of Claude Code's JavaScript engine. The CPU is emulated here, so a JIT that rewrites machine code
-    // while running causes more retranslation and ends up slower. Measured 2026-12-07 with the JIT on: the input screen
-    // came after 6.3 s instead of 5.4 s, the first prompt was sent after 2.2 s instead of 1.6 s, later ones after
-    // 0.52 s instead of 0.34 s.
-    BUN_JSC_useJIT: "0",
+    // Claude Code's JavaScript engine (JavaScriptCore, in Bun) on the guest's one emulated CPU. Measured 2026-12-07
+    // over 30 commands run in a row with the Bash tool (bench/tools.mjs), each timed from the request that is
+    // answered with the command to the request that carries its result:
+    // - No concurrent garbage collection. With one CPU the collector's thread only takes turns with the program,
+    //   and a collection dragged on for seconds: 7 of the 30 commands took over 2.5 s, one of them 8 s on a resumed
+    //   machine. Collecting in one go, none did.
+    // - Of the JIT, only the first tier (baseline). With it a command takes 1.0 s on average, without any JIT 1.6 s.
+    //   The optimising tiers cost more to compile, and for the emulator to translate, than they give back: with
+    //   them the first prompt is sent after 2.2 s instead of 1.5 s, and the 30 commands are no faster.
+    // Both together, on a resumed machine: 0.98 s a command (the longest 1.4 s), before 2.0 s (the longest 8.3 s).
+    // The price: the first prompt of a session is sent after 1.7 s instead of 1.5 s, a cold start takes 0.3 s
+    // longer, and Claude Code uses 50 to 100 MB more memory in a long session.
+    BUN_JSC_useDFGJIT: "0",
+    BUN_JSC_useConcurrentGC: "0",
     // Turn off the timer with which Claude Code's runtime (Bun) asks for garbage collections: every second while the
     // heap changes, which at an idle prompt ends in a full collection about every 12 s, each 0.5 to 1.5 s of emulated
     // CPU. Collections still happen when enough has been allocated, and memory during a session is the same.

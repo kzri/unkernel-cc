@@ -9,7 +9,7 @@
   const query = new URLSearchParams(location.search);
   // Not when the snapshot is not going to be used (see createMachine in vm.mjs), or without a worker.
   const off = query.get("early") === "0" || query.get("start") === "cold" || query.get("mode") === "inline" || query.get("trust") === "ask"
-    || query.get("jit") === "1" || query.has("settings") || query.has("env");
+    || query.has("settings") || query.has("env");
   const source = document.getElementById("worker-src")?.textContent;
   if (off || !source || !document.getElementById("snapshot") || !Uint8Array.fromBase64) return;
   try {

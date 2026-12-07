@@ -2,40 +2,43 @@
 
 Measured 2026-12-07 on an Apple M4 Pro with Chrome 158 (headless, page opened from `file://`) and Node 24,
 Claude Code 2.1.337, against the built-in mock API. "First commit" is b64ead5. "Cold" is the current page without the
-saved machine (`SNAPSHOT=0`, or `?start=cold`). "Before" in the tables on idle CPU and on a session is cc2053f, the
-last commit with the garbage collection timer on.
+saved machine (`SNAPSHOT=0`, or `?start=cold`). In the tables on idle CPU and on a session, "Before" is cc2053f, the
+last commit with the garbage collection timer on, and "Interpreter" is 9fd5f1d, the last commit that ran Claude Code
+without its JIT and with a concurrent garbage collector.
 
 ## Results
 
 | Page load (seconds after navigation starts) | First commit | Cold | Now |
 | --- | --- | --- | --- |
-| First paint (the key screen) | 0.09 | 0.08 | 0.09 |
-| Saved machine handed to the worker | | | 0.30 |
-| File read to the end | | 0.79 | 0.87 |
-| Embedded data unpacked | 1.9 | 0.92 | 0.98 |
-| Machine ready | 2.1 | 1.13 | 1.10 |
-| Claude Code ready for input | 8.2 | 6.7 | 1.1 |
+| First paint (the key screen) | 0.09 | 0.10 | 0.09 |
+| Saved machine handed to the worker | | | 0.31 |
+| File read to the end | | 0.79 | 0.88 |
+| Embedded data unpacked | 1.9 | 0.94 | 1.01 |
+| Machine ready | 2.1 | 1.15 | 1.14 |
+| Claude Code ready for input | 8.2 | 7.0 | 1.15 |
 
 | Memory of the browser (MB) | First commit | Cold | Now |
 | --- | --- | --- | --- |
-| All processes | 3200-3300 | 1975-1990 | 1740-1745 |
-| Largest process | 2250-2290 | 1245-1250 | 1035-1040 |
+| All processes | 3200-3300 | 2040 | 1790-1815 |
+| Largest process | 2250-2290 | 1305 | 1080-1100 |
 
 | Size of the HTML (MB) | First commit | Cold | Now |
 | --- | --- | --- | --- |
-| | 260 | 271 | 361 |
+| | 260 | 271 | 364 |
 
 | Host CPU while nothing happens (% of one core) | Before | Now |
 | --- | --- | --- |
-| Claude Code idle at its prompt | 12-16 | 2.8 |
-| The same after a reply | 12-16 | 1.5 |
+| Claude Code idle at its prompt | 12-16 | 2.2 |
+| The same after a reply | 12-16 | 1.3 |
 | The same with the tab hidden (paused) | 0.3 | 0.2 |
+| Claude Code waiting for a reply, its spinner turning | | 30 |
 
-| A session | Before | Now |
-| --- | --- | --- |
-| A key appears on screen after | 88 ms | 66 ms |
-| Enter to request sent, first prompt / later prompts | 2.2 s / 0.5 s | 1.5 s / 0.32 s |
-| Enter to first text of the reply, first / later | 3.2 s / 1.4 s | 2.2 s / 1.05 s |
+| A session | Before | Interpreter | Now |
+| --- | --- | --- | --- |
+| A key appears on screen after | 88 ms | 66 ms | 65 ms |
+| Enter to request sent, first prompt / later prompts | 2.2 s / 0.5 s | 1.5 s / 0.32 s | 1.6 s / 0.36 s |
+| Enter to first text of the reply, first / later | 3.2 s / 1.4 s | 2.2 s / 1.05 s | 2.3 s / 1.1 s |
+| A command run by the Bash tool, 30 in a row: average / longest | | 2.0 s / 8.3 s | 1.0 s / 1.4 s |
 
 | Starting a program in the guest (ms per start) | With ASLR | Now |
 | --- | --- | --- |
@@ -49,10 +52,10 @@ list draws 2000 rows at most.
 
 ## What changed
 
-- **The machine is resumed, not started.** Starting Claude Code takes about 5.5 s of guest CPU. So `npm run disk`
+- **The machine is resumed, not started.** Starting Claude Code takes almost 6 s of guest CPU. So `npm run disk`
   starts the machine the way the page does, waits until Claude Code sits idle at its input screen and saves it with
   unkernel's snapshot (`src/snapshot.mjs`). The page restores that and takes over the running Claude Code. It costs
-  68 MB packed (90 MB in the HTML). The snapshot is tied to its disk image by a build id; without a match, or with
+  70 MB packed (93 MB in the HTML). The snapshot is tied to its disk image by a build id; without a match, or with
   any switch that changes the setup, the page boots as before.
   - The saved state is stored in gzipped segments of 16 MB and inflated one at a time. Inflating all 290 MB through
     one stream left Chrome holding about 350 MB more for the rest of the session.
@@ -76,39 +79,54 @@ list draws 2000 rows at most.
 - **A program in the guest gets the same addresses every time it starts** (no address-space randomisation,
   `kernel.randomize_va_space=0`, set at boot and carried by the snapshot). unkernel finds the code it has translated
   by address, so with randomisation every `bash` and `git` was translated from nothing again. Starting a program now
-  takes about half the time. Page load, a cold start (5.5 s) and the session timings are the same as before, and so
-  is a command run by Claude Code's Bash tool (see below). What is given up is one protection for programs inside
-  the guest; the guest as a whole stays inside the browser's sandbox.
+  takes about half the time. Page load, a cold start and the session timings were the same with and without it,
+  and so was a command run by Claude Code's Bash tool (see below). What is given up is one protection for programs
+  inside the guest; the guest as a whole stays inside the browser's sandbox.
 - **The Claude Code disk is unpacked as it is read** (`src/lazy-disk.mjs`). The image is stored as independently
   gzipped chunks of 64 blocks; a chunk is inflated when the guest first reads it.
 - **Base64 is decoded natively** (`Uint8Array.fromBase64`), and each embedded `<script>` is removed from the page as
   soon as it is decoded, which frees 215 MB. The kernel and Alpine are inflated in the worker, not on the page.
 - **Buffers that are done with are freed at once** (detached), not left to the garbage collector: the copy of the
-  guest's memory that the restore works from is 290 MB.
+  guest's memory that the restore works from is 310 MB.
 - **Claude Code is paused while the tab is hidden and it is idle** (`SIGSTOP`, then `SIGCONT`). It is never paused
   while a request is in flight or while it is drawing output, so work in progress continues in the background.
-- **Claude Code's own JIT stays off** (`BUN_JSC_useJIT=0`). On an emulated CPU the JIT makes every number worse:
-  input screen after 6.3 s instead of 5.4 s, the first prompt sent after 2.2 s instead of 1.6 s, later ones after
-  0.52 s instead of 0.34 s.
+- **Claude Code's garbage collector does not run concurrently** (`BUN_JSC_useConcurrentGC=0`). The guest has one
+  CPU, so the collector's thread does not run beside the program but takes turns with it, and a collection dragged
+  on for seconds. Of 30 commands run in a row with the Bash tool, 5 to 7 took over 2.5 s, and one took 8 s on a
+  resumed machine. Collecting in one go, none takes over 2.5 s, and the 30 are done 5% sooner.
+- **Of Claude Code's JIT, only the first tier is on** (`BUN_JSC_useDFGJIT=0`; before, `BUN_JSC_useJIT=0` turned all
+  of it off). With the baseline tier a command run by the Bash tool takes 1.0 s on average instead of 1.6 s, and 30
+  of them with their prompts and replies 147 s instead of 171 s. The price is 0.1 to 0.2 s on the first prompt of
+  a session, 0.3 s on a cold start, and memory: 16 MB in the saved machine, about 50 MB in the browser after two
+  prompts, about 100 MB in the guest after 30 commands. The optimising tiers stay off: they cost more to compile,
+  and for the emulator to translate, than they give back (first prompt sent after 2.2 s, the 30 commands in 150 to
+  154 s). While the collector was concurrent the JIT did not pay: the two together are what halve the time of a
+  command.
 - **The file list scales.** Counts are kept as files change instead of being recounted, deletions are one pass
   however many paths are gone, and at most 2000 rows are drawn.
 
 ## Where the remaining time goes
 
-Of the 1.1 s: the browser needs 0.87 s to read the 361 MB file to the end (the snapshot is being unpacked in the
-worker meanwhile), decoding the disk takes 0.11 s and restoring the machine and taking over Claude Code 0.12 s.
+Of the 1.15 s: the browser needs 0.88 s to read the 364 MB file to the end (the snapshot is being unpacked in the
+worker meanwhile), decoding the disk takes 0.13 s and restoring the machine and taking over Claude Code 0.14 s.
 
 A first prompt costs 1.2 to 1.5 s more than later ones. Half of that comes back after `/clear`: it is the work of
 starting a conversation. The other half is done once per Claude Code process, but only a prompt sets it off, and
 a snapshot taken after a prompt would carry that prompt in its history.
 
-A command that Claude Code runs with its Bash tool takes about 1.4 s, from the request that is answered with the
-command to the request that carries its result (single runs between 0.9 and 3.7 s; the median was 1.5 s with
-address-space randomisation). Claude Code's own process is busy for all of that time; the shell and the program it
-starts are a few hundredths of a second of it. So faster program starts show in commands that start many programs
-(scripts, builds, test runs), not in the turn around a single command.
+A command that Claude Code runs with its Bash tool takes about 1 s, from the request that is answered with the
+command to the request that carries its result, and the whole turn, from Enter until Claude Code is idle again,
+about 2.7 s of its CPU. The shell and the program it starts are 0.02 s of that, so faster program starts show in
+commands that start many programs (scripts, builds, test runs), not in the turn around one command. The rest is
+Claude Code's own JavaScript. A profile of it over 20 such turns (taken with the interpreter): 47% redraws the
+screen (a change of state redraws most of the application, 0.25 to 0.45 s each time, two to four times a turn), 5%
+writes the result to the terminal, and the other half is spread over handling the reply, building the next request
+and bookkeeping, no part of it over 6%.
 
-A cold start is guest CPU: of its 5.5 s, the emulator spends 0.2 s translating code and the host 0.04 s on the
+While Claude Code waits for a reply, its spinner keeps a fifth of the emulated CPU busy, which is 30% of a host
+core. With its "Reduce motion" setting that is 5%; its screen then stands still while it waits.
+
+A cold start is guest CPU: of its 5.8 s, the emulator spends 0.2 s translating code and the host 0.04 s on the
 disk. The terminal path is not a factor either: a key echoed by `cat` comes back in 1.5 ms. The page's main thread
 is busy for about 1.1 s in a whole session.
 
@@ -116,11 +134,14 @@ is busy for about 1.1 s in a whole session.
 
 - Claude Code settings and environment variables (renderer options, mouse and terminal title, GC markers,
   telemetry and feature switches, prompt suggestions, `--bare`): all within noise.
-- Tiers of Claude Code's JavaScript engine (regular expression JIT only, baseline JIT only, compiling on the main
-  thread): the same or slower to start.
-- Its garbage collector, with the timer off: not concurrent, not generational, one marker thread. All within noise.
-  A longer timer interval instead of none (`BUN_GC_TIMER_INTERVAL=30000`): the same in a session, but a full
-  collection of 3 s every minute or so while idle.
+- Its classic renderer instead of the fullscreen one (`CLAUDE_CODE_NO_FLICKER=0`), and its "Reduce motion" setting:
+  a command run by the Bash tool takes as long.
+- Its JIT otherwise: compiling on the main thread (first prompt 0.3 s later), the baseline tier only for code 10
+  or 40 times as hot, the JIT's helpers without compiling JavaScript: none better than the baseline tier as it is.
+- Its garbage collector otherwise: larger heap growth factors (no difference over 30 commands); not generational,
+  one marker thread (within noise on a start and two prompts). A longer timer interval instead of none
+  (`BUN_GC_TIMER_INTERVAL=30000`): the same in a session, but a full collection of 3 s every minute or so while
+  idle.
 - unkernel's own JIT off: about nine times slower.
 - More guest memory, the work folder on the guest's disk instead of 9p, read-ahead on the disk, batching the
   bridge's writes: no difference (read-ahead only cost memory).
@@ -136,5 +157,10 @@ npm run bench            # session timings under Node (COLD=1: without the saved
 npm run bench:startup    # disk reads and the terminal path during a cold start
 npm run bench:idle       # idle CPU, including the paused state (COLD=1: after a boot)
 npm run bench:tools      # starting programs, and commands run by Claude Code's Bash tool (ASLR=1: randomisation on)
+ROUNDS=6 ENV='{"BUN_JSC_useJIT":"0"}' npm run bench:tools    # 30 commands with another setting of Claude Code's engine
 node scripts/e2e.mjs many    # a work folder with 3000 files
 ```
+
+For a CPU profile of Claude Code's own JavaScript, give it `BUN_OPTIONS="--cpu-prof --cpu-prof-dir=/home/user/work"`
+in its environment (`ENV` above, or `?env={...}` on the page): the `.cpuprofile` is written to the work folder when
+Claude Code exits (`/exit`).

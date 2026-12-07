@@ -23,7 +23,7 @@ const json = (name) => (params.get(name) ? JSON.parse(params.get(name)) : undefi
 const TEST = {
   mock: params.get("mock") === "1",          // answer API calls from a built-in mock instead of the network
   settings: json("settings"),                // Claude Code settings to install
-  env: { ...(params.get("jit") === "1" ? { BUN_JSC_useJIT: "1" } : {}), ...json("env") },
+  env: json("env") ?? {},                    // more environment variables for Claude Code
   askTrust: params.get("trust") === "ask",   // show Claude Code's folder trust prompt every time, as it does by default
   cold: params.get("start") === "cold",      // boot Linux and start Claude Code even if the build has a snapshot to resume
   clockAhead: Number(params.get("clockAhead")) || 0, // seconds to set the guest's clock ahead, as if the build were that old

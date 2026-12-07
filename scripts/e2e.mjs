@@ -6,7 +6,7 @@
 //   node scripts/e2e.mjs perf            measurements (add MEMORY=1 or MEMORY=gc for the browser's memory use)
 // Environment: CHROME (the browser binary), PAGE (another HTML file), SHOT (a folder to save a screenshot per run),
 // WINDOW (the window size, "1440,820" by default), VERBOSE=1 (print the detail of passing checks too),
-// QUERY (more page switches to add to every load, e.g. QUERY='env={"BUN_JSC_useJIT":"1"}' to compare a setting).
+// QUERY (more page switches to add to every load, e.g. QUERY='env={"BUN_JSC_useJIT":"0"}' to compare a setting).
 import { execSync, spawn } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
