@@ -14,11 +14,15 @@ Unofficial; not affiliated with Anthropic. You need your own Anthropic API key.
 
 ```sh
 npm install
-npm run disk     # build a disk with Claude Code, bash and git on it (about 30 s; downloads about 400 MB)
-npm run build    # write dist/unkernel-cc.html (about 270 MB)
+npm run disk     # build a disk with Claude Code, bash and git on it, and save the started machine (about 70 s; downloads about 400 MB)
+npm run build    # write dist/unkernel-cc.html (about 360 MB)
 ```
 
-`PACKAGES="bash git python3" npm run disk` adds other Alpine packages. `CLAUDE_VERSION=x.y.z npm run disk` installs another version of Claude Code.
+Options for `npm run disk`:
+
+- `PACKAGES="bash git python3"` adds other Alpine packages.
+- `CLAUDE_VERSION=x.y.z` installs another version of Claude Code.
+- `SNAPSHOT=0` leaves out the saved machine: the HTML is about 90 MB smaller, and Claude Code takes about 7 s to start instead of about 1.5 s.
 
 ## Run
 
@@ -45,6 +49,7 @@ node scripts/e2e.mjs live    # the real API with a fake key: expects a 401 (need
 ## Notes
 
 - A saved API key is stored unencrypted in the browser.
+- The page resumes a machine that was saved at build time with Claude Code already running, so every load continues that same Claude Code process (same session ID). The conversation starts empty each time. Add `?start=cold` to the URL to boot and start Claude Code instead.
 - The guest has no network. Only Claude Code's API calls leave the page, straight to `api.anthropic.com`; the key is added on the page side and is never given to the guest.
 - Do not redistribute the built HTML. It contains the Claude Code binary, the Linux kernel (GPL-2.0) and Alpine Linux packages. This repository holds only the source and build steps.
 
