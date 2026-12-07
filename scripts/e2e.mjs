@@ -52,10 +52,13 @@ async function load(query, profile, shot) {
     ws.onmessage = ({ data }) => {
       const m = JSON.parse(data);
       if (m.id) pending.get(m.id)?.(m);
+      else if (m.method === "Target.attachedToTarget") workers.push(m.params.sessionId);
       else if (m.method === "Runtime.exceptionThrown") logs.push("exception: " + (m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text).slice(0, 500));
       else if (m.method === "Runtime.consoleAPICalled" && ["error", "warning"].includes(m.params.type)) logs.push(`${m.params.type}: ` + m.params.args.map((a) => a.value ?? a.description ?? "").join(" ").slice(0, 400));
     };
-    const send = (method, params = {}) => new Promise((resolve) => { pending.set(++id, resolve); ws.send(JSON.stringify({ id, method, params })); });
+    const workers = []; // sessions of the page's workers (the machine runs in one)
+    const send = (method, params = {}, sessionId) => new Promise((resolve) => { pending.set(++id, resolve); ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })); });
+    await send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
     const evaluate = async (expression) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result?.result?.value;
     await send("Runtime.enable");
     await send("Performance.enable");
@@ -68,7 +71,11 @@ async function load(query, profile, shot) {
     result.seconds = (Date.now() - t0) / 1000;
 
     if (process.env.MEMORY) { // the memory of this browser's processes, and how busy the page's main thread was
-      if (process.env.MEMORY === "gc") { await send("HeapProfiler.collectGarbage"); await sleep(1500); } // what remains once garbage is collected
+      if (process.env.MEMORY === "gc") { // what remains once garbage is collected, on the page and in its workers
+        await send("HeapProfiler.collectGarbage");
+        for (const session of workers) await send("HeapProfiler.collectGarbage", {}, session);
+        await sleep(1500);
+      }
       const rss = execSync("ps -axo rss=,command=").toString().split("\n").filter((l) => l.includes(profile)).map((l) => Number(l.trim().split(/\s+/)[0]));
       const metrics = Object.fromEntries((await send("Performance.getMetrics")).result.metrics.map((x) => [x.name, x.value]));
       result.memory = { totalMB: Math.round(rss.reduce((a, b) => a + b, 0) / 1024), largestMB: Math.round(Math.max(...rss) / 1024), processes: rss.length, jsHeapMB: Math.round(metrics.JSHeapUsedSize / 1048576) };
