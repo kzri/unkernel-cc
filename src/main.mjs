@@ -39,6 +39,9 @@ const timeline = { scriptStart: performance.now() };       // ms since navigatio
 // ---- Status bar and startup progress ----
 // note: a short message that goes away by itself; link: the address under the pointer, shown while it is there
 const status = { phase: "starting", detail: "Unpacking", inflight: 0, requests: 0, last: null, save: "saved", paused: false, note: null, link: null };
+const SPARK = 16;      // API calls drawn in the status bar, the newest on the right
+const recent = [];     // their durations in ms, and whether they failed: [ms, failed]
+let sparkDrawn = -1;   // the request count the bars were last drawn for
 const index = new FileIndex();
 let statusFrame = 0;
 const renderStatusSoon = () => { statusFrame ||= requestAnimationFrame(renderStatus); };
@@ -52,9 +55,19 @@ function renderStatus() {
   $("st-state").dataset.state = document.body.dataset.state = state; // the body too: the top bar shows work in progress
   $("st-state-text").textContent = text;
   const last = status.last;
-  $("st-api").textContent = !status.requests ? ""
+  $("st-api-text").textContent = !status.requests ? ""
     : `API ${last ? `${last.error ? "failed" : last.status} in ${last.ms < 1000 ? `${last.ms} ms` : `${(last.ms / 1000).toFixed(1)} s`}` : "…"} · ${status.requests} request${status.requests === 1 ? "" : "s"}`;
   $("st-api").classList.toggle("warn", !!last && (!!last.error || last.status >= 400));
+  $("st-api").hidden = !status.requests;
+  if (sparkDrawn !== recent.length + status.requests) { // a bar per call: its height says how long it took (0.1 s to 30 s, on a log scale)
+    sparkDrawn = recent.length + status.requests;
+    $("st-api-spark").replaceChildren(...recent.map(([ms, failed]) => {
+      const bar = document.createElement("i");
+      bar.style.height = `${Math.round(Math.min(1, Math.max(.12, Math.log10(Math.max(ms, 100) / 100) / 2.5)) * 100)}%`;
+      if (failed) bar.className = "bad";
+      return bar;
+    }));
+  }
   const files = index.fileCount;
   $("st-files").textContent = `${files} file${files === 1 ? "" : "s"}${files ? ` · ${sizeText(index.totalBytes)}` : ""} · ${{ saving: "Saving…", saved: "Saved", failed: "Not saved" }[status.save]}`;
   $("st-files").classList.toggle("warn", status.save === "failed");
@@ -122,7 +135,11 @@ const bridgeLog = []; // responses, for tests
 function onBridge(entry) {
   if (entry.phase === "request") { status.inflight++; status.requests++; }
   else if (entry.phase === "response") bridgeLog.push({ ...entry, at: performance.now() });
-  else { status.inflight = Math.max(0, status.inflight - 1); status.last = entry; } // done or error
+  else { // done or error
+    status.inflight = Math.max(0, status.inflight - 1); status.last = entry;
+    recent.push([entry.ms ?? 0, !!entry.error || entry.status >= 400]);
+    if (recent.length > SPARK) recent.shift();
+  }
   renderStatusSoon();
 }
 

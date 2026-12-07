@@ -280,6 +280,11 @@ body.resizing-x .term, body.resizing-y .term { pointer-events: none; }
 #status .item[data-icon]::before { content: ""; display: inline-block; width: 13px; height: 13px; margin-right: 7px; vertical-align: -2.5px; background: var(--faint); -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
 #status [data-icon="activity"] { --icon: var(--i-activity); }
 #status [data-icon="database"] { --icon: var(--i-database); }
+.spark { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; margin-left: 9px; vertical-align: -2px; } /* the last API calls: a bar each */
+.spark i { width: 3px; min-height: 2px; border-radius: 1px; background: var(--gold-3); opacity: .55; }
+.spark i:last-child { background: var(--gold-1); opacity: 1; }
+.spark i.bad { background: var(--danger); opacity: .9; }
+.spark:empty { display: none; }
 #status .item.note { color: var(--text); }
 #status .item.warn { color: var(--warn); }
 #status .item.warn::before { background: var(--warn); }

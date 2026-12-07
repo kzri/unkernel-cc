@@ -84,6 +84,7 @@ export async function runSelftest(suite, app) {
       check("the streamed reply is shown", Number.isFinite(reply));
       await sleep(400);
       check("the status bar reports the API call", /API 200 in .+ request/.test($("st-api").textContent), $("st-api").textContent);
+      check("and draws a bar for each call", $("st-api-spark").children.length >= 1 && $("st-api-spark").children.length <= 16 && visible("st-api-spark"), `${$("st-api-spark").children.length} bars`);
       check("once there is a conversation, the browser asks before the tab is closed", asksBeforeLeaving());
       // The tool loop: the mock asks for a shell command, Claude Code runs it (it needs bash for that) and reports back
       const seen = replyId();
