@@ -37,10 +37,10 @@ const snapshotOut = root("build/snapshot.bin");
 const buildId = randomBytes(8).toString("hex"); // ties the snapshot to this disk image
 const wasm = readFileSync(root("node_modules/unkernel/dist/unkernel.wasm"));
 const BLOCK = 4096;
+const launcher = readFileSync(root("scripts/freehand-launch.py"), "utf8");
 
 // ---- 1. Install Freehand on an empty data disk (unless that has been done) ----
-const launcher = readFileSync(root("scripts/freehand-launch.py"), "utf8");
-const wanted = JSON.stringify({ freehandVersion: VERSION, packages: PACKAGES, launcher, unkernel: JSON.parse(readFileSync(root("node_modules/unkernel/package.json"), "utf8")).version });
+const wanted = JSON.stringify({ freehandVersion: VERSION, packages: PACKAGES, unkernel: JSON.parse(readFileSync(root("node_modules/unkernel/package.json"), "utf8")).version });
 const have = existsSync(installed) && existsSync(installedAs) ? readFileSync(installedAs, "utf8") : "";
 if (have === wanted && process.env.REINSTALL !== "1") {
   console.log(`build/install.img: Freehand ${VERSION} + ${PACKAGES.join(", ")} is installed already (REINSTALL=1 installs it again)`);
@@ -50,8 +50,8 @@ if (have === wanted && process.env.REINSTALL !== "1") {
   await createImageFromKwsparse(installed, bundledBoot(await WebAssembly.compile(wasm)).datadisk);
   const file = await openDisk(installed);
   const vm = await createKernel({ distro: await fetchDistro("alpine"), disks: [file], net: directBackend(), memoryMiB: 2048 });
-  const sh = async (script, user, input) => {
-    const r = await vm.exec("sh", ["-lc", script], { user, signal: AbortSignal.timeout(900_000), ...(input === undefined ? {} : { input }) });
+  const sh = async (script, user) => {
+    const r = await vm.exec("sh", ["-lc", script], { user, signal: AbortSignal.timeout(900_000) });
     console.log((r.stdout + r.stderr).trim());
     if (r.exitCode !== 0) throw new Error(`failed (${r.exitCode}): ${script}`);
   };
@@ -61,8 +61,6 @@ if (have === wanted && process.env.REINSTALL !== "1") {
   await sh(`${HOME}/bin/freehand --version | grep -F '${VERSION}'`, "user");
   // pip was only needed for the install (14 MB), and there is no network in the page to use it with.
   await sh(`${HOME}/bin/pip uninstall --quiet --yes pip; rm -f ${HOME}/bin/pip*`, "user");
-  // Freehand is started through a launcher of ours (scripts/freehand-launch.py), by its own name.
-  await sh(`mkdir -p ~/.local/bin && { echo '#!${HOME}/bin/python'; cat; } > ~/.local/bin/freehand && chmod +x ~/.local/bin/freehand && freehand --version`, "user", launcher);
   await sh(`rm -rf /var/cache/apk/* /home/user/.cache; du -sh ${HOME}`, "root");
   await vm.sync();
   vm.write("poweroff\n");
@@ -85,37 +83,41 @@ const zero = Buffer.alloc(BLOCK);
   closeSync(fd);
 }
 
-// ---- 2. Start Freehand as the page does, and save the machine ----
+// ---- 2. Put the launcher in place, start Freehand as the page does, and save the machine ----
+// (The launcher is written here and not during the install, so that a change to it needs no new install.)
 rmSync(snapshotOut, { force: true });
-if (process.env.SNAPSHOT !== "0") {
-  // The disk, held in memory; what the machine writes stays there and is packed below. The snapshot names it the
-  // way the page names its own disk (the image packed below), so the two are taken for the same disk.
-  const state = { name: "freehand disk", identity: diskIdentity(buildId), gen: 1 };
-  const copy = (off, views, write) => {
-    for (const view of views) {
-      for (let done = 0; done < view.length; ) {
-        const number = Math.floor((off + done) / BLOCK), inBlock = (off + done) % BLOCK;
-        const n = Math.min(BLOCK - inBlock, view.length - done);
-        let block = blocks.get(number);
-        if (write) {
-          if (!block) blocks.set(number, (block = new Uint8Array(BLOCK)));
-          block.set(view.subarray(done, done + n), inBlock);
-        } else if (block) view.set(block.subarray(inBlock, inBlock + n), done);
-        else view.fill(0, done, done + n);
-        done += n;
-      }
-      off += view.length;
+// The disk, held in memory; what the machine writes stays there and is packed below. The snapshot names it the
+// way the page names its own disk (the image packed below), so the two are taken for the same disk.
+const state = { name: "freehand disk", identity: diskIdentity(buildId), gen: 1 };
+const copy = (off, views, write) => {
+  for (const view of views) {
+    for (let done = 0; done < view.length; ) {
+      const number = Math.floor((off + done) / BLOCK), inBlock = (off + done) % BLOCK;
+      const n = Math.min(BLOCK - inBlock, view.length - done);
+      let block = blocks.get(number);
+      if (write) {
+        if (!block) blocks.set(number, (block = new Uint8Array(BLOCK)));
+        block.set(view.subarray(done, done + n), inBlock);
+      } else if (block) view.set(block.subarray(inBlock, inBlock + n), done);
+      else view.fill(0, done, done + n);
+      done += n;
     }
-  };
-  const disk = {
-    size,
-    read: (off, views) => copy(off, views, false),
-    write: (off, views) => copy(off, views, true),
-    flush() {},
-    snapshotState: () => state,
-    snapshotSeal: () => ({ state, done: Promise.resolve() }),
-  };
-  const machine = await createMachine({ kernel: new Uint8Array(wasm), distro: new Uint8Array(readFileSync(await fetchDistro("alpine"))), disk });
+    off += view.length;
+  }
+};
+const disk = {
+  size,
+  read: (off, views) => copy(off, views, false),
+  write: (off, views) => copy(off, views, true),
+  flush() {},
+  snapshotState: () => state,
+  snapshotSeal: () => ({ state, done: Promise.resolve() }),
+};
+const machine = await createMachine({ kernel: new Uint8Array(wasm), distro: new Uint8Array(readFileSync(await fetchDistro("alpine"))), disk });
+// Freehand is started through a launcher of ours (scripts/freehand-launch.py), by its own name.
+const placed = await machine.exec(`mkdir -p ~/.local/bin && { echo '#!${HOME}/bin/python'; cat <<'LAUNCHER'\n${launcher}\nLAUNCHER\n} > ~/.local/bin/freehand && chmod +x ~/.local/bin/freehand && freehand --version && sync`);
+if (!placed.includes(VERSION)) throw new Error(`the launcher does not start Freehand ${VERSION}: ${placed}`);
+if (process.env.SNAPSHOT !== "0") {
   let stateMB = 0;
   const started = performance.now();
   const snapshot = await machine.snapshot({
