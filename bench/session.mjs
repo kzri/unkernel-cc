@@ -21,6 +21,8 @@ for (let run = 0; run < Number(runs); run++) {
   const echo = [];
   for (const ch of "qwxyz") { const from = c.text.length; const t = performance.now(); c.type(ch); const d = await c.until(new RegExp(ch), 5000, from); echo.push(d); await sleep(300); }
   m.keyEchoMs = median(echo);
+  // Typed quickly, a key every 70 ms: the longest any of the keys took to appear
+  { const from = c.text.length, typed = []; for (const ch of "QWXZJKVBNM") { typed.push([ch, performance.now()]); c.type(ch); await sleep(70); } await sleep(1200); m.burstEchoMs = Math.max(...typed.map(([ch, at]) => c.writtenAt(new RegExp(ch), from) - at)); for (let i = 0; i < 12; i++) c.type("\x7f"); await sleep(800); }
   for (const round of [1, 2]) {
     const n = calls.length; const nd = done.length;
     c.type(round === 1 ? " say pong" : "say pong again"); await sleep(300);

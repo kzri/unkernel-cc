@@ -27,34 +27,39 @@ def warm():
 def calm():
     # Drawing Freehand's screen takes about 35 ms of this guest's CPU, and Freehand draws it often: every 0.12 s also
     # when nothing has changed (a third of the CPU at an idle prompt), 30 times a second while the model works, and
-    # once more for every piece of a reply that arrives. Its terminal library takes two numbers for this when the
-    # screen is set up, and they are changed here:
+    # once more for every piece of a reply that arrives. Its terminal library (prompt_toolkit) has two numbers for
+    # this, and they are changed here:
     # - the time between refreshes when nothing asks for one (UNKERNEL_CC_REFRESH, seconds; 0 leaves Freehand's own; 5 here).
     #   What waits for it is small: a notice that goes away by itself stays that much longer.
-    # - the least time between two redraws (UNKERNEL_CC_REDRAW, seconds; 0 for no limit, as Freehand has it; 0.2 here).
-    #   Redraws that are asked for sooner are put together into one.
+    # - the least time between two redraws (UNKERNEL_CC_REDRAW, seconds; 0 for no limit, as Freehand has it; 0.3 here).
+    #   It applies to the redraws that Freehand's other threads ask for (the one that moves the activity line, the
+    #   one that receives the reply): those are put together into one. A key that is typed is drawn at once.
     def seconds(name, default):
         try:
             return max(float(os.environ.get(name, default)), 0.0)
         except ValueError:
             return float(default)
 
-    refresh, redraw = seconds("UNKERNEL_CC_REFRESH", "5"), seconds("UNKERNEL_CC_REDRAW", "0.2")
+    refresh, redraw = seconds("UNKERNEL_CC_REFRESH", "5"), seconds("UNKERNEL_CC_REDRAW", "0.3")
     if not refresh and not redraw:
         return
     try:
         from prompt_toolkit.application import Application
-        setup = Application.__init__
+        setup, invalidate = Application.__init__, Application.invalidate
 
         def patient(self, *args, **options):
             given = options.get("refresh_interval")
             if refresh and given is not None and given < refresh:
                 options["refresh_interval"] = refresh
-            if redraw and not options.get("min_redraw_interval"):
-                options["min_redraw_interval"] = redraw
             setup(self, *args, **options)
 
+        def unhurried(self):
+            self.min_redraw_interval = None if threading.current_thread() is threading.main_thread() else redraw
+            invalidate(self)
+
         Application.__init__ = patient
+        if redraw:
+            Application.invalidate = unhurried
     except Exception:
         pass
 

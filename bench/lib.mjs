@@ -45,9 +45,10 @@ export async function startAgent(machine, { cols = 120, rows = 40 } = {}) {
   let bytes = 0;
   let ended = false;
   let drawn = performance.now(); // when something to see was last written (not only control sequences)
+  const marks = []; // [length of text, time] after each piece of output: when a place in text was written
   const decoder = new TextDecoder();
   const t0 = performance.now();
-  const proc = await machine.spawn("agent", { cols, rows }, (b) => { bytes += b.length; const t = plain(decoder.decode(b, { stream: true })); text += t; if (/\S/.test(t)) drawn = performance.now(); }, () => { ended = true; });
+  const proc = await machine.spawn("agent", { cols, rows }, (b) => { bytes += b.length; const t = plain(decoder.decode(b, { stream: true })); text += t; marks.push([text.length, performance.now()]); if (/\S/.test(t)) drawn = performance.now(); }, () => { ended = true; });
   const until = async (re, ms, from = 0) => {
     const t = performance.now();
     while (performance.now() - t < ms) { if (re.test(text.slice(from))) return performance.now() - t; if (ended) return NaN; await sleep(10); }
@@ -57,8 +58,10 @@ export async function startAgent(machine, { cols = 120, rows = 40 } = {}) {
   const settled = async (ms = 600, limit = 120000) => { const t = performance.now(); while (performance.now() - drawn < ms && performance.now() - t < limit && !ended) await sleep(20); return drawn; };
   // After a boot Freehand's launcher is still loading the Anthropic library for a while (scripts/freehand-launch.py).
   const warmedUp = async () => { for (let i = 0; i < 240 && !(await machine.exec("test -e /tmp/unkernel-cc-warm && echo yes")); i++) await sleep(250); };
+  // When the first match of `re` after `from` was written (NaN if it is not there).
+  const writtenAt = (re, from = 0) => { const m = re.exec(text.slice(from)); if (!m) return NaN; const end = from + m.index + m[0].length; return marks.find(([length]) => length >= end)?.[1] ?? NaN; };
   return {
-    proc, until, settled, warmedUp, t0,
+    proc, until, settled, warmedUp, writtenAt, t0,
     get text() { return text; }, get bytes() { return bytes; }, get ended() { return ended; },
     type: (s) => proc.write(s),
   };
