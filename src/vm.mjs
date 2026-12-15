@@ -116,12 +116,10 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
   if (!vm) {
     disk = openDisk();
     vm = await createKernel({ ...options(disk), memoryMiB: test.memoryMiB ?? MEMORY_MIB });
-    // Give a program the same addresses every time it starts: no address-space randomisation (ASLR) in the guest.
-    // unkernel finds the code it has already translated by address, so with ASLR every bash and git that Claude Code
-    // runs is translated from nothing again. It is a kernel setting, so the snapshot carries it. What is given up is
-    // one protection for programs inside the guest; the guest as a whole stays inside the browser's sandbox.
-    // (unkernel itself boots this way in versions after the one used here.)
-    await vm.exec("sh", ["-c", "echo 0 > /proc/sys/kernel/randomize_va_space"], { user: "root" }).catch((err) => console.warn(`unkernel-cc: could not turn off ASLR in the guest (${err?.message ?? err})`));
+    // A program gets the same addresses every time it starts: unkernel boots the guest without address-space
+    // randomisation (ASLR), because it finds the code it has already translated by address, and with ASLR every bash
+    // and git that Claude Code runs would be translated from nothing again. (Up to unkernel 0.3.0-261202 this page
+    // turned it off itself; test/vm.test.mjs checks that it is still off.)
   }
   // A restored Claude Code was "first started" when the snapshot was taken, and it acts on that date: a build older
   // than an hour got a dialog after the first reply of every session (a notice meant for people who have used
