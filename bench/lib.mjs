@@ -32,6 +32,9 @@ export async function boot(options = {}) {
     test: { mock: true, ...options.test },
   });
   machine.setKey("bench-key");
+  // LAUNCHER=1: start Freehand with scripts/freehand-launch.py as it is now, not as the disk has it (after a boot
+  // only: a saved machine holds a Freehand that is already running), to try a change without `npm run disk`.
+  if (process.env.LAUNCHER && machine.info.start === "booted") await machine.exec(`{ head -1 ~/.local/bin/freehand; cat <<'LAUNCHER'\n${readFileSync(root("scripts/freehand-launch.py"), "utf8")}\nLAUNCHER\n} > /tmp/launcher && cat /tmp/launcher > ~/.local/bin/freehand`);
   return { machine, calls, done, bootMs: performance.now() - t0 };
 }
 
