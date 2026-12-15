@@ -31,7 +31,7 @@ test("linkTarget: only web addresses can be opened from terminal output", () => 
 });
 
 test("tabTitle: a program's window title becomes the tab's", () => {
-  assert.equal(tabTitle("\u2733 Claude Code"), "\u2733 Claude Code \u00b7 unkernel-cc");
+  assert.equal(tabTitle("\u2733 Fix the parser"), "\u2733 Fix the parser \u00b7 unkernel-cc");
   assert.equal(tabTitle(""), "unkernel-cc");
   assert.equal(tabTitle(undefined), "unkernel-cc");
   assert.equal(tabTitle("unkernel-cc"), "unkernel-cc");

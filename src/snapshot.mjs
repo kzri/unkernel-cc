@@ -1,4 +1,4 @@
-// A saved machine with Claude Code already started, so that the page can resume it instead of starting Claude Code
+// A saved machine with Freehand already started, so that the page can resume it instead of starting Freehand
 // (about 6.5 s of emulated CPU). scripts/mkdisk.mjs takes it; vm.mjs restores it.
 //
 // Container layout (integers little-endian):
@@ -6,7 +6,7 @@
 //   u32       length of the header
 //   header    JSON: { buildId, cols, rows, preludeLength, stateLength, segmentLength,
 //                     segmentSizes: [gzip byte length of each segment], ...meta }
-//   prelude   what Claude Code had written to its terminal when the snapshot was taken (see terminalPrelude)
+//   prelude   what Freehand had written to its terminal when the snapshot was taken (see terminalPrelude)
 //   segments  gzip streams: the machine as unkernel's encodeSnapshot() made it, cut every segmentLength bytes
 //
 // Why segments, when one gzip stream would do: inflating 290 MB in one go left the browser holding about 350 MB more
@@ -65,13 +65,13 @@ export function unpackSnapshot(bytes) {
 
 // Questions a program asks its terminal (device attributes, terminal version, keyboard protocol, OSC queries).
 const QUERIES = /\x1b\[[>=]?[0-9]*c|\x1b\[>[0-9]*q|\x1b\[\?u|\x1b\][0-9]+;\?(?:\x07|\x1b\\)/g;
-// What xterm.js answers to "which terminal are you?" (primary device attributes). Claude Code waits for this answer.
+// What xterm.js answers to "which terminal are you?" (primary device attributes), for a program that waits for the answer.
 export const DEVICE_ATTRIBUTES_QUERY = "\x1b[c";
 export const DEVICE_ATTRIBUTES_ANSWER = "\x1b[?1;2c";
 
 // Turns the recorded terminal output into something to play into a fresh terminal after a restore: it puts the
-// terminal in the state Claude Code left it in (alternate screen, mouse and paste modes) and shows the screen as it
-// was. The questions are taken out: Claude Code has had its answers, and a second answer would arrive as typed input.
+// terminal in the state Freehand left it in (alternate screen, mouse and paste modes) and shows the screen as it
+// was. The questions are taken out: Freehand has had its answers, and a second answer would arrive as typed input.
 export function terminalPrelude(chunks) {
   let text = "";
   for (const c of chunks) for (let i = 0; i < c.length; i += 8192) text += String.fromCharCode(...c.subarray(i, i + 8192)); // bytes as latin-1 characters

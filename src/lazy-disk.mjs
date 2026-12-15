@@ -1,7 +1,7 @@
 // A disk image that is unpacked only where it is read.
 //
-// The Claude Code disk is 404 MB unpacked, but starting Claude Code reads about a quarter of it. Unpacking the whole
-// image up front costs about a second and 400 MB of memory. Here the image is stored as independently gzipped
+// The Freehand disk is 169 MB unpacked, but a resumed session reads about 13 MB of it and a cold start about
+// 90 MB. Unpacking the whole image up front costs time and that much memory. Here the image is stored as independently gzipped
 // chunks, and a chunk is inflated the first time one of its blocks is read. Writes go to an overlay in memory, so
 // the image itself is never changed (reloading the page gives the original disk back).
 //
@@ -67,8 +67,9 @@ export class LazyDisk {
   #identity; #gen = 1; #dirty = false; // for machine snapshots, see snapshotState()
   stats = { reads: 0, writes: 0, chunksInflated: 0, bytesInflated: 0, waits: 0 };
 
-  // readAhead: how many following chunks to start inflating along with one that is needed. Measured on Claude Code's
-  // startup, it only inflated more (129 MB at 0, 179 MB at 8) without making anything faster, so the default is 0.
+  // readAhead: how many following chunks to start inflating along with one that is needed. Measured on a cold
+  // start of Claude Code, which this page ran first, it only inflated more (129 MB at 0, 179 MB at 8) without making
+  // anything faster, so the default is 0.
   // identity: names the content of the image, for machine snapshots (see snapshotState()).
   constructor(image, { inflate = gunzip, readAhead = 0, identity = null } = {}) {
     this.#identity = identity;

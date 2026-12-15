@@ -1,7 +1,7 @@
 {
   "name": "unkernel-cc",
   "version": "0.1.0",
-  "description": "Claude Code in a single HTML file: a Linux (unkernel) with Claude Code inside, opened straight from disk with no server and no install.",
+  "description": "Freehand in a single HTML file: a Linux (unkernel) with the Freehand coding agent inside, opened straight from disk with no server and no install.",
   "license": "MIT",
   "private": true,
   "type": "module",

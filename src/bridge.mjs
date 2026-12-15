@@ -3,7 +3,7 @@
 //
 //  host:   createKernel({ commands: { "api-bridge": apiBridge({ getKey }) } })
 //  guest:  nc -lk -s 127.0.0.1 -p 8080 -e /run/kw/bin/api-bridge      (the host function is called once per connection)
-//            ANTHROPIC_BASE_URL=http://127.0.0.1:8080 claude ...
+//            (Freehand is told so in its settings: "api_base": "http://127.0.0.1:8080")
 //
 // The API key is added on the host. The guest only needs a placeholder; the real key never enters it.
 // upstream is api.anthropic.com or, with gateway: true, a gateway that speaks the same API (src/api.mjs).
@@ -107,7 +107,8 @@ export const BRIDGE_LISTEN = ["nc", ["-lk", "-s", "127.0.0.1", "-p", "8080", "-e
 export const BRIDGE_URL = "http://127.0.0.1:8080";
 
 // A mock API for measurements: returns a streaming response of the real shape at a fixed pace (no key, no network).
-// The main model gets a long response (deltas chunks, intervalMs apart); helper calls (haiku) get a short one.
+// The agent's own loop gets a long response (deltas chunks, intervalMs apart, a paragraph every twelve: Freehand
+// shows a reply a paragraph at a time); its helper calls (Freehand names a session with one) get a short one.
 export function mockApi({ deltas = 300, intervalMs = 25 } = {}) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const enc = new TextEncoder();
@@ -118,25 +119,25 @@ export function mockApi({ deltas = 300, intervalMs = 25 } = {}) {
     let body = {};
     try { body = JSON.parse(new TextDecoder().decode(init.body)); } catch { /* no body */ }
     if (new URL(url).pathname.endsWith("/count_tokens")) return json({ input_tokens: 10 });
-    // Every reply is a message of its own, as with the real API. Claude Code joins replies that share an id into one
-    // message: with a fixed id, a second "mock-tool" prompt in a conversation was sent with the results of all tool
-    // calls so far, the mock read it as a new request for a command, and Claude Code ran that command without end.
+    // Every reply is a message of its own, as with the real API (an agent may join replies that share an id).
     const base = { id: `msg_mock${++replies}`, type: "message", role: "assistant", model: body.model ?? "mock" };
     const usage = { input_tokens: 10, output_tokens: 1 };
     if (!body.stream) return json({ ...base, content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", stop_sequence: null, usage });
-    const n = /haiku/.test(body.model ?? "") ? 3 : deltas;
+    const system = typeof body.system === "string" ? body.system : (body.system ?? []).map((b) => b.text ?? "").join("\n");
+    const main = /You are a coding agent/.test(system); // the first words of Freehand's prompt for its loop
+    const n = main ? deltas : 3;
     const id = body.messages?.length ?? 0; // the reply carries the length of the conversation, so a test can tell replies apart on screen (1, 3, 5, ...)
-    // A prompt of the form "mock-tool: <command>" is answered with a request to run that command in the Bash tool,
+    // A prompt of the form "mock-tool: <command>" is answered with a request to run that command with the bash tool,
     // so that tests can exercise the tool loop. The follow-up request (carrying the tool's result) gets a text reply.
     const last = body.messages?.findLast((m) => m.role === "user");
     const lastText = typeof last?.content === "string" ? last.content : (last?.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("\n");
-    const command = body.tools?.some((t) => t.name === "Bash") ? /mock-tool: ([^\n]+)/.exec(lastText)?.[1] : null; // only the main loop has tools
+    const command = main && body.tools?.some((t) => t.name === "bash") ? /mock-tool: ([^\n]+)/.exec(lastText)?.[1] : null;
     const stream = new ReadableStream({
       async start(c) {
         c.enqueue(ev({ type: "message_start", message: { ...base, content: [], stop_reason: null, stop_sequence: null, usage } }));
         if (command) {
-          c.enqueue(ev({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: `toolu_mock${replies}`, name: "Bash", input: {} } }));
-          c.enqueue(ev({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify({ command, description: "mock tool call" }) } }));
+          c.enqueue(ev({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: `toolu_mock${replies}`, name: "bash", input: {} } }));
+          c.enqueue(ev({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify({ command }) } }));
           c.enqueue(ev({ type: "content_block_stop", index: 0 }));
           c.enqueue(ev({ type: "message_delta", delta: { stop_reason: "tool_use", stop_sequence: null }, usage: { output_tokens: 1 } }));
           c.enqueue(ev({ type: "message_stop" }));
@@ -145,9 +146,9 @@ export function mockApi({ deltas = 300, intervalMs = 25 } = {}) {
         c.enqueue(ev({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }));
         for (let i = 0; i < n; i++) {
           await sleep(intervalMs);
-          c.enqueue(ev({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: `r${id}w${i} ${i % 12 === 11 ? "\n" : ""}` } }));
+          c.enqueue(ev({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: `r${id}w${i} ${i % 12 === 11 ? "\n\n" : ""}` } }));
         }
-        c.enqueue(ev({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: `\nEND-OF-MOCK-${id}` } }));
+        c.enqueue(ev({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: `\n\nEND-OF-MOCK-${id}` } }));
         c.enqueue(ev({ type: "content_block_stop", index: 0 }));
         c.enqueue(ev({ type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: n } }));
         c.enqueue(ev({ type: "message_stop" }));

@@ -1,14 +1,15 @@
-// Builds the disk with Claude Code on it (build/disk.bin, in the format of src/lazy-disk.mjs) and the saved machine
+// Builds the disk with Freehand on it (build/disk.bin, in the format of src/lazy-disk.mjs) and the saved machine
 // (build/snapshot.bin, src/snapshot.mjs), in three steps:
-//  1. Install. Alpine is booted on unkernel in Node, and the image's own installer fetches Claude Code from the
-//     official download site. The result is kept as build/install.img (a sparse file, about 400 MB on disk) and is
-//     used again by later runs that ask for the same version and packages, so those need no network.
-//  2. Snapshot. The machine is started the way the page starts it; once Claude Code sits idle at its input screen
-//     the machine is saved. The page resumes that instead of starting Claude Code, which saves about 5 s.
+//  1. Install. Alpine is booted on unkernel in Node, Python is added with apk, and pip installs Freehand
+//     (freehand-ai on PyPI) into a Python environment of its own. The result is kept as build/install.img (a sparse
+//     file, about 170 MB on disk) and is used again by later runs that ask for the same version and packages, so
+//     those need no network.
+//  2. Snapshot. The machine is started the way the page starts it; once Freehand sits idle at its input screen
+//     the machine is saved. The page resumes that instead of starting Freehand, which saves about 15 s of starting it and loading its libraries.
 //  3. Pack. The blocks that have content, as the snapshot left them, are packed into build/disk.bin.
 //   npm run disk                              installs the default version (the one this was tested with)
-//   CLAUDE_VERSION=2.1.340 npm run disk       installs another version
-//   PACKAGES="bash git python3" npm run disk  chooses the Alpine packages to add (bash is required, see below)
+//   FREEHAND_VERSION=0.1.6 npm run disk       installs another version
+//   PACKAGES="bash git nodejs" npm run disk   chooses the Alpine packages to add (python3 and bash are required, see below)
 //   SNAPSHOT=0 npm run disk                   leaves the snapshot out (the built HTML is about 80 MB smaller and starts cold)
 //   REINSTALL=1 npm run disk                  installs again even if build/install.img fits
 //   VERBOSE=1 npm run disk                    shows what the snapshot step is waiting for
@@ -20,11 +21,13 @@ import { bundledBoot, createImageFromKwsparse, createKernel, directBackend, fetc
 import { buildImage } from "../src/lazy-disk.mjs";
 import { createMachine, diskIdentity } from "../src/vm.mjs";
 
-const VERSION = process.env.CLAUDE_VERSION || "2.1.337"; // the tested version. Skipping the first-run screens and the trust prompt may stop working with other versions
-// Alpine packages to add. Claude Code's Bash tool needs bash (or zsh): with only BusyBox's sh it refuses to run any
-// command ("No suitable shell found"). git is what a coding agent reaches for most often after that.
+const VERSION = process.env.FREEHAND_VERSION || "0.1.5"; // the tested version. Its settings (src/vm.mjs) may not fit other versions
+// Alpine packages to add. Freehand is a Python program, and its one tool runs commands with bash (BusyBox's sh if
+// there is none, which is not what a model expects). git is what a coding agent reaches for most often after that,
+// and Freehand's /undo needs it.
 const PACKAGES = (process.env.PACKAGES ?? "bash git").split(/\s+/).filter(Boolean);
-if (!PACKAGES.includes("bash")) PACKAGES.unshift("bash");
+for (const needed of ["bash", "python3"]) if (!PACKAGES.includes(needed)) PACKAGES.unshift(needed);
+const HOME = "/home/user/.local/freehand"; // Freehand's own Python environment
 const root = (p) => fileURLToPath(new URL(`../${p}`, import.meta.url));
 mkdirSync(root("build"), { recursive: true });
 const installed = root("build/install.img"); // the disk right after the install (a 4 GiB sparse file); never written to again
@@ -35,25 +38,32 @@ const buildId = randomBytes(8).toString("hex"); // ties the snapshot to this dis
 const wasm = readFileSync(root("node_modules/unkernel/dist/unkernel.wasm"));
 const BLOCK = 4096;
 
-// ---- 1. Install Claude Code on an empty data disk (unless that has been done) ----
-const wanted = JSON.stringify({ claudeVersion: VERSION, packages: PACKAGES, unkernel: JSON.parse(readFileSync(root("node_modules/unkernel/package.json"), "utf8")).version });
+// ---- 1. Install Freehand on an empty data disk (unless that has been done) ----
+const launcher = readFileSync(root("scripts/freehand-launch.py"), "utf8");
+const wanted = JSON.stringify({ freehandVersion: VERSION, packages: PACKAGES, launcher, unkernel: JSON.parse(readFileSync(root("node_modules/unkernel/package.json"), "utf8")).version });
 const have = existsSync(installed) && existsSync(installedAs) ? readFileSync(installedAs, "utf8") : "";
 if (have === wanted && process.env.REINSTALL !== "1") {
-  console.log(`build/install.img: Claude Code ${VERSION} + ${PACKAGES.join(", ")} is installed already (REINSTALL=1 installs it again)`);
+  console.log(`build/install.img: Freehand ${VERSION} + ${PACKAGES.join(", ")} is installed already (REINSTALL=1 installs it again)`);
 } else {
   rmSync(installedAs, { force: true });
   rmSync(installed, { force: true });
   await createImageFromKwsparse(installed, bundledBoot(await WebAssembly.compile(wasm)).datadisk);
   const file = await openDisk(installed);
   const vm = await createKernel({ distro: await fetchDistro("alpine"), disks: [file], net: directBackend(), memoryMiB: 2048 });
-  const sh = async (script, user) => {
-    const r = await vm.exec("sh", ["-lc", script], { user, env: { KW_CLAUDE_VERSION: VERSION }, signal: AbortSignal.timeout(900_000) });
+  const sh = async (script, user, input) => {
+    const r = await vm.exec("sh", ["-lc", script], { user, signal: AbortSignal.timeout(900_000), ...(input === undefined ? {} : { input }) });
     console.log((r.stdout + r.stderr).trim());
     if (r.exitCode !== 0) throw new Error(`failed (${r.exitCode}): ${script}`);
   };
-  await sh(`claude --version && claude --version | grep -F '${VERSION}'`, "user"); // install it, then check the version
-  await sh(`apk add --no-cache ${PACKAGES.join(" ")} >/dev/null && bash --version | head -1`, "root");
-  await sh("apk del zstd >/dev/null 2>&1; rm -rf /var/cache/apk/*; du -sh /home/user/.local", "root"); // zstd was only needed for the install
+  await sh(`apk add --no-cache ${PACKAGES.join(" ")} >/dev/null && python3 --version && bash --version | head -1`, "root");
+  // Only ready-made packages (wheels): the guest has no compiler. What Freehand depends on is not pinned.
+  await sh(`python3 -m venv ${HOME} && ${HOME}/bin/pip install --quiet --no-cache-dir --disable-pip-version-check --only-binary :all: freehand-ai==${VERSION}`, "user");
+  await sh(`${HOME}/bin/freehand --version | grep -F '${VERSION}'`, "user");
+  // pip was only needed for the install (14 MB), and there is no network in the page to use it with.
+  await sh(`${HOME}/bin/pip uninstall --quiet --yes pip; rm -f ${HOME}/bin/pip*`, "user");
+  // Freehand is started through a launcher of ours (scripts/freehand-launch.py), by its own name.
+  await sh(`mkdir -p ~/.local/bin && { echo '#!${HOME}/bin/python'; cat; } > ~/.local/bin/freehand && chmod +x ~/.local/bin/freehand && freehand --version`, "user", launcher);
+  await sh(`rm -rf /var/cache/apk/* /home/user/.cache; du -sh ${HOME}`, "root");
   await vm.sync();
   vm.write("poweroff\n");
   await vm.exited;
@@ -75,12 +85,12 @@ const zero = Buffer.alloc(BLOCK);
   closeSync(fd);
 }
 
-// ---- 2. Start Claude Code as the page does, and save the machine ----
+// ---- 2. Start Freehand as the page does, and save the machine ----
 rmSync(snapshotOut, { force: true });
 if (process.env.SNAPSHOT !== "0") {
   // The disk, held in memory; what the machine writes stays there and is packed below. The snapshot names it the
   // way the page names its own disk (the image packed below), so the two are taken for the same disk.
-  const state = { name: "claude code disk", identity: diskIdentity(buildId), gen: 1 };
+  const state = { name: "freehand disk", identity: diskIdentity(buildId), gen: 1 };
   const copy = (off, views, write) => {
     for (const view of views) {
       for (let done = 0; done < view.length; ) {
@@ -113,15 +123,15 @@ if (process.env.SNAPSHOT !== "0") {
     deflate: async (bytes) => { stateMB += bytes.length / 1e6; return new Uint8Array(gzipSync(bytes, { level: 9 })); },
   });
   writeFileSync(snapshotOut, snapshot);
-  console.log(`build/snapshot.bin: Claude Code idle at its input screen, ${stateMB.toFixed(1)} MB packed into ${(snapshot.length / 1e6).toFixed(1)} MB (${((performance.now() - started) / 1000).toFixed(0)} s)`);
+  console.log(`build/snapshot.bin: Freehand idle at its input screen, ${stateMB.toFixed(1)} MB packed into ${(snapshot.length / 1e6).toFixed(1)} MB (${((performance.now() - started) / 1000).toFixed(0)} s)`);
 }
 
 // ---- 3. Pack the blocks that have content ----
 const content = [...blocks].filter(([, data]) => zero.compare(data) !== 0).sort((a, b) => a[0] - b[0]);
 const image = await buildImage({
-  size, blockSize: BLOCK, blocks: content, meta: { claudeVersion: VERSION, packages: PACKAGES, buildId },
+  size, blockSize: BLOCK, blocks: content, meta: { agentVersion: VERSION, packages: PACKAGES, buildId },
   deflate: async (bytes) => new Uint8Array(gzipSync(bytes, { level: 9 })),
 });
 writeFileSync(out, image);
-console.log(`build/disk.bin: Claude Code ${VERSION} + ${PACKAGES.join(", ")}, ${(content.length * BLOCK / 1e6).toFixed(1)} MB of content packed into ${(image.length / 1e6).toFixed(1)} MB`);
+console.log(`build/disk.bin: Freehand ${VERSION} + ${PACKAGES.join(", ")}, ${(content.length * BLOCK / 1e6).toFixed(1)} MB of content packed into ${(image.length / 1e6).toFixed(1)} MB`);
 process.exit(0);

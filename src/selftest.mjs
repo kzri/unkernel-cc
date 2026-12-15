@@ -5,24 +5,30 @@
 
 // Screen text without styling. Spaces are sometimes drawn as cursor moves, so patterns should allow them to be missing.
 const plain = (s) => s.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[()][0-9A-B]/g, "");
-const INPUT_SCREEN = /auto\s*mode\s*on/; // Claude Code's status line, present once it is ready for input
+const REJECTED = /didnotaccepttheAPIkey/; // what Freehand says of a 401, as screen() gives it
+const INPUT_SCREEN = /Ask\s*anything/; // in Freehand's input field while it is empty: it is ready for input
 
 export async function runSelftest(suite, app) {
   const { $, sleep } = app;
   const checks = [], timings = {};
   const check = (name, ok, detail = "") => { checks.push({ name, ok: !!ok, detail: String(detail) }); return !!ok; };
-  const out = { claude: "", shell: "" };
-  const decoders = { claude: new TextDecoder(), shell: new TextDecoder() };
-  for (const k of ["claude", "shell"]) app.taps[k] = (bytes) => { out[k] += plain(decoders[k].decode(bytes, { stream: true })); };
+  const out = { agent: "", shell: "" };
+  const decoders = { agent: new TextDecoder(), shell: new TextDecoder() };
+  for (const k of ["agent", "shell"]) app.taps[k] = (bytes) => { out[k] += plain(decoders[k].decode(bytes, { stream: true })); };
   const until = async (which, re, ms, from = 0) => {
     const t = performance.now();
     while (performance.now() - t < ms) { if (re.test(out[which].slice(from))) return performance.now() - t; await sleep(20); }
     return NaN;
   };
-  // The mock numbers each reply with the length of the conversation. The screen is redrawn often, older replies included,
+  // What a terminal shows now, without any white space (Freehand wraps lines where it sees fit). Freehand draws only
+  // the cells that change, so what it writes is not the text that ends up on its screen: text that was there before
+  // in the same place is never written again. Whatever is not new on a blank part of the screen is looked for here.
+  const screen = (which) => { const b = app.terms[which].buffer.active; let text = ""; for (let y = 0; y < b.length; y++) text += b.getLine(y)?.translateToString(true) ?? ""; return text.replace(/\s+/g, ""); };
+  const untilScreen = async (which, re, ms) => { const t = performance.now(); while (performance.now() - t < ms) { if (re.test(screen(which))) return performance.now() - t; await sleep(20); } return NaN; };
+  // The mock numbers each reply with the length of the conversation, and older replies stay on the screen,
   // so "a new reply has ended" means: an end marker with a larger number than before.
-  const replyId = () => Math.max(0, ...[...out.claude.matchAll(/END-OF-MOCK-(\d+)/g)].map((m) => Number(m[1])));
-  const untilReply = async (after, ms) => { const t = performance.now(); while (performance.now() - t < ms) { if (replyId() > after) return performance.now() - t; await sleep(20); } return NaN; };
+  const replyId = (re = /END-OF-MOCK-(\d+)/g) => Math.max(0, ...[...screen("agent").matchAll(re)].map((m) => Number(m[1])));
+  const untilReply = async (after, ms, re) => { const t = performance.now(); while (performance.now() - t < ms) { if (replyId(re) > after) return performance.now() - t; await sleep(20); } return NaN; };
   const visible = (id) => !$(id).hidden && $(id).getClientRects().length > 0;
   const waitFor = async (test, ms = 3000) => { for (const t = performance.now(); performance.now() - t < ms; await sleep(30)) if (test()) return true; return !!test(); };
   const viewerLines = () => [...$("viewer-text").querySelectorAll(".l")].map((l) => l.textContent);
@@ -32,7 +38,7 @@ export async function runSelftest(suite, app) {
   const stubOpen = () => { window.open = (url, target, features) => { opened.push({ url, target, features }); return null; }; };
   const rows = () => [...$("tree").querySelectorAll(".row")].map((r) => r.querySelector(".name").textContent + (r.classList.contains("dir") ? "/" : ""));
   const start = async () => { $("remember").checked = false; await app.begin("selftest-fake-key"); await sleep(300); };
-  const ready = async () => { await app.started; return until("claude", INPUT_SCREEN, 120000); };
+  const ready = async () => { await app.started; return until("agent", INPUT_SCREEN, 120000); };
   const shellRun = async (command, marker) => { const from = out.shell.length; app.shell.write(command + "\n"); return until("shell", marker, 20000, from); };
 
   try {
@@ -49,20 +55,19 @@ export async function runSelftest(suite, app) {
       // Startup behind the key screen
       const toInput = await ready();
       timings.pageOpenToInput = performance.now() - 0;
-      check("Linux runs in a Worker and Claude Code reaches its input screen", Number.isFinite(toInput), `mode ${app.machine.mode}`);
+      check("Linux runs in a Worker and Freehand reaches its input screen", Number.isFinite(toInput), `mode ${app.machine.mode}`);
       const { start, note } = app.machine.info;
-      if (app.params.get("start") === "cold") check("asked to start cold: the machine boots and Claude Code is started", start === "booted", start);
+      if (app.params.get("start") === "cold") check("asked to start cold: the machine boots and Freehand is started", start === "booted", start);
       else check("a snapshot in the build is resumed (or there is none)", note === "", `${start}; ${note}`);
-      check("the trust prompt is not shown", !/trust\s*this\s*folder/.test(out.claude));
+      check("Freehand does not ask whether the work folder is trusted", !/trust\s*the\s*files/.test(out.agent));
       if (start === "restored" && app.machine.mode === "worker") check("the snapshot went to the worker while the page was still loading", app.timeline.earlySent < app.timeline.scriptStart, `handed over at ${Math.round(app.timeline.earlySent)} ms, page script at ${Math.round(app.timeline.scriptStart)} ms`);
-      if (start === "restored") check("a resumed Claude Code is ready as soon as it is taken over", app.timeline.claudeReady - app.timeline.launched < 100, `${Math.round(app.timeline.claudeReady - app.timeline.launched)} ms after the launch`);
-      check("the tab is named after Claude Code's window title", await waitFor(() => /Claude Code · unkernel-cc$/.test(document.title)), document.title);
+      if (start === "restored") check("a resumed Freehand is ready as soon as it is taken over", app.timeline.agentReady - app.timeline.launched < 100, `${Math.round(app.timeline.agentReady - app.timeline.launched)} ms after the launch`);
       for (const t = performance.now(); performance.now() - t < 3000 && !/Ready/.test($("boot").textContent);) await sleep(50);
       check("startup progress reports Ready once the input screen is drawn", /Ready/.test($("boot").textContent), $("boot").textContent);
       const steps = [...$("boot-steps").children];
       check("every step of the startup is marked done", $("system").dataset.state === "done" && steps.length === 4 && steps.every((li) => li.classList.contains("done") && !li.classList.contains("now")), steps.map((li) => `${li.textContent}:${li.className}`).join(" "));
-      check("the key screen says what is running and how long it took", /Claude Code \d+\.\d+\.\d+Linux \d+\.[^ ]+(Resumed|Started) in \d+\.\d s/.test($("boot-facts").textContent), $("boot-facts").textContent);
-      check("versions are shown in the status bar", /Claude Code \d+\.\d+\.\d+ . Linux \d+\./.test($("st-version").textContent), $("st-version").textContent);
+      check("the key screen says what is running and how long it took", /Freehand \d+\.\d+\.\d+Linux \d+\.[^ ]+(Resumed|Started) in \d+\.\d s/.test($("boot-facts").textContent), $("boot-facts").textContent);
+      check("versions are shown in the status bar", /Freehand \d+\.\d+\.\d+ . Linux \d+\./.test($("st-version").textContent), $("st-version").textContent);
       // Entering the key
       $("key").value = "  sk-ant-selftest\n"; $("remember").checked = false;
       $("key-form").requestSubmit();
@@ -75,10 +80,10 @@ export async function runSelftest(suite, app) {
       const asksBeforeLeaving = () => { const e = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
       check("with nothing to lose, the tab closes without a question", !asksBeforeLeaving());
       // A prompt goes through the bridge and the reply is shown
-      const from = out.claude.length, calls = app.bridgeLog.length;
-      app.claude.write("say pong"); await sleep(300);
-      const sent = performance.now(); app.claude.write("\r");
-      const reply = await until("claude", /END-OF-MOCK-\d+/, 60000, from);
+      const calls = app.bridgeLog.length;
+      app.agent.write("say pong"); await sleep(300);
+      const sent = performance.now(); app.agent.write("\r");
+      const reply = await untilReply(0, 60000);
       timings.enterToReplyEnd = performance.now() - sent;
       check("a prompt reaches the API through the bridge", app.bridgeLog.length > calls, app.bridgeLog.slice(calls).map((e) => `${e.method} ${e.path.split("?")[0]} ${e.status}`).join(", "));
       check("the streamed reply is shown", Number.isFinite(reply));
@@ -86,26 +91,25 @@ export async function runSelftest(suite, app) {
       check("the status bar reports the API call", /API 200 in .+ request/.test($("st-api").textContent), $("st-api").textContent);
       check("and draws a bar for each call", $("st-api-spark").children.length >= 1 && $("st-api-spark").children.length <= 16 && visible("st-api-spark"), `${$("st-api-spark").children.length} bars`);
       check("once there is a conversation, the browser asks before the tab is closed", asksBeforeLeaving());
-      // The tool loop: the mock asks for a shell command, Claude Code runs it (it needs bash for that) and reports back
+      // The tool loop: the mock asks for a shell command, Freehand runs it (it needs bash for that) and reports back
       const seen = replyId();
-      app.claude.write("mock-tool: echo $((6*7)) > tool.txt"); await sleep(300); app.claude.write("\r");
+      app.agent.write("mock-tool: echo $((6*7)) > tool.txt"); await sleep(300); app.agent.write("\r");
       const looped = await untilReply(seen, 90000);
       const made = await app.machine.exec("cat tool.txt 2>&1");
-      check("Claude Code runs a shell command when the model asks for one", Number.isFinite(looped) && made === "42", made);
-      check("no dialog holds back the next prompt", !/Autocompact now defaults|Sends when this closes/.test(out.claude));
+      check("Freehand runs a shell command when the model asks for one", Number.isFinite(looped) && made === "42", made);
       await sleep(900);
       check("the file it wrote appears in the list", [...$("tree").querySelectorAll(".row .name")].some((n) => n.textContent === "tool.txt"));
       await app.machine.exec("rm -f tool.txt");
       // Exit and restart
-      app.claude.kill(); await sleep(1500);
-      check("when Claude Code exits, a Restart prompt is shown", visible("ended") && $("st-state").dataset.state === "ended");
-      const before = out.claude.length;
+      app.agent.kill(); await sleep(1500);
+      check("when Freehand exits, a Restart prompt is shown", visible("ended") && $("st-state").dataset.state === "ended");
+      const before = out.agent.length;
       $("again").click();
-      check("Restart starts Claude Code again", Number.isFinite(await until("claude", INPUT_SCREEN, 60000, before)) && !visible("ended"));
+      check("Restart starts Freehand again", Number.isFinite(await until("agent", INPUT_SCREEN, 60000, before)) && !visible("ended"));
     }
 
     else if (suite === "gate") { // the key screen once everything behind it is ready (also used for screenshots)
-      check("Claude Code is ready behind the key screen", Number.isFinite(await ready()) && visible("gate"));
+      check("Freehand is ready behind the key screen", Number.isFinite(await ready()) && visible("gate"));
       check("a snapshot in the build is resumed (or there is none)", app.machine.info.note === "", `${app.machine.info.start}; ${app.machine.info.note}`);
       if (app.params.get("early") === "0") check("without the early start, the page hands everything to the worker itself", app.timeline.earlyStart === undefined && app.machine.mode === "worker", `mode ${app.machine.mode}`);
       await waitFor(() => /Ready/.test($("boot").textContent));
@@ -114,13 +118,13 @@ export async function runSelftest(suite, app) {
     }
 
     else if (suite === "demo") { // a populated work screen, for screenshots (&view=<path> opens a file, &title=<text> sets a session title, &side=hidden hides the right column)
-      check("Claude Code is ready", Number.isFinite(await ready()));
+      check("Freehand is ready", Number.isFinite(await ready()));
       await start();
       await app.machine.exec("mkdir -p src tests docs && printf 'def answer():\\n    return 6 * 7\\n\\n\\nif __name__ == \"__main__\":\\n    print(answer())\\n' > src/main.py && printf 'from src.main import answer\\n\\n\\ndef test_answer():\\n    assert answer() == 42\\n' > tests/test_main.py && printf '# demo\\n\\nA small project.\\n' > README.md && printf '# Notes\\n' > docs/notes.md");
       await shellRun("ls -la && echo listed-$((1+1))", /listed-2/);
       await sleep(1200);
       if (app.params.get("view")) { await app.openFile(app.params.get("view")); await sleep(300); }
-      if (app.params.get("title")) { app.terms.claude.write(`\x1b]0;\u2733 ${app.params.get("title")}\x07`); app.terms.claude.options.linkHandler.hover(new MouseEvent("mousemove"), "https://code.claude.com/docs/en/permission-modes"); await sleep(200); }
+      if (app.params.get("title")) { app.terms.agent.write(`\x1b]0;\u2733 ${app.params.get("title")}\x07`); app.terms.agent.options.linkHandler.hover(new MouseEvent("mousemove"), "https://microsoft.github.io/FreeHand/"); await sleep(200); }
       if (app.params.get("side") === "hidden") { $("side-toggle").click(); await sleep(600); }
       check("the work folder is listed", rows().length >= 7, rows().join(" "));
     }
@@ -135,15 +139,15 @@ export async function runSelftest(suite, app) {
       check("no response: the reason is shown and Start without checking is offered", visible("skip") && /Failed to fetch/.test($("msg").textContent), $("msg").textContent);
       $("key").value = "invalid-selftest-key"; $("key-form").requestSubmit(); await sleep(2000);
       check("a rejected key keeps the key screen", visible("gate") && /rejected/.test($("msg").textContent), $("msg").textContent);
-      check("Claude Code is ready", Number.isFinite(await ready()));
+      check("Freehand is ready", Number.isFinite(await ready()));
       await start();
-      const from = out.claude.length, calls = app.bridgeLog.length;
-      app.claude.write("say pong"); await sleep(300);
-      const sent = performance.now(); app.claude.write("\r");
+      const calls = app.bridgeLog.length;
+      app.agent.write("say pong"); await sleep(300);
+      const sent = performance.now(); app.agent.write("\r");
       while (app.bridgeLog.length === calls && performance.now() - sent < 60000) await sleep(20);
       timings.enterToApi = app.bridgeLog.length > calls ? app.bridgeLog[calls].at - sent : NaN;
-      check("Claude Code's request reaches api.anthropic.com from a page opened from disk", app.bridgeLog[calls]?.status === 401, JSON.stringify(app.bridgeLog[calls] ?? null));
-      check("Claude Code reports the rejected key", Number.isFinite(await until("claude", /Not\s*logged\s*in|Invalid\s*API\s*key/, 30000, from)));
+      check("Freehand's request reaches api.anthropic.com from a page opened from disk", app.bridgeLog[calls]?.status === 401, JSON.stringify(app.bridgeLog[calls] ?? null));
+      check("Freehand reports the rejected key", Number.isFinite(await untilScreen("agent", REJECTED, 30000)));
       await sleep(300);
       check("the status bar flags the failed call", $("st-api").classList.contains("warn") && /API 401/.test($("st-api").textContent), $("st-api").textContent);
     }
@@ -154,20 +158,20 @@ export async function runSelftest(suite, app) {
       check("the key screen says where the key goes, and nowhere names another place", $("key-hint").textContent.includes(`sent only to ${host}.`) && document.querySelector('label[for="key"]').textContent === "API key" && !/anthropic\.com/.test($("gate").textContent), `${document.querySelector('label[for="key"]').textContent} | ${$("key-hint").textContent}`);
       $("key").value = "sk-not-the-key"; $("remember").checked = false; $("key-form").requestSubmit();
       check("a key the gateway does not know keeps the key screen", await waitFor(() => /rejected/.test($("msg").textContent), 8000) && visible("gate"), $("msg").textContent);
-      check("Claude Code is ready", Number.isFinite(await ready()));
+      check("Freehand is ready", Number.isFinite(await ready()));
       $("key").value = app.params.get("key"); $("key-form").requestSubmit();
       check("the gateway's key is accepted", await waitFor(() => !visible("gate"), 10000), $("msg").textContent);
-      const from = out.claude.length, calls = app.bridgeLog.length;
-      app.claude.write("say pong"); await sleep(300); app.claude.write("\r");
-      const reply = await until("claude", /END-OF-MOCK-\d+/, 60000, from);
+      const calls = app.bridgeLog.length;
+      app.agent.write("say pong"); await sleep(300); app.agent.write("\r");
+      const reply = await untilReply(0, 60000);
       const made = app.bridgeLog.slice(calls);
       check("a prompt is answered through the gateway", Number.isFinite(reply) && made.some((e) => e.status === 200 && e.path.startsWith("/v1/messages")), made.map((e) => `${e.method} ${e.path.split("?")[0]} ${e.status}`).join(", "));
       const seen = await (await fetch(`${app.api}/_seen`)).json(); // what the stand-in gateway was sent
       const messages = seen.filter((r) => r.path.startsWith("/v1/messages"));
-      check("the gateway got Claude Code's requests under the address the page was built with", messages.length > 0 && messages.every((r) => r.accepted && r.version), JSON.stringify(messages[0] ?? null));
-      // (Claude Code itself sends the header that declares a browser; the page's own check of the key must not add it.)
-      const checks = seen.filter((r) => r.path.startsWith("/v1/models"));
-      check("the key went as a bearer token, never in Anthropic's own header", seen.length >= 3 && seen.every((r) => r.authorization === "Bearer" && !r.xApiKey) && checks.length === 2 && checks.every((r) => !r.browserHeader) && seen.filter((r) => !r.accepted).length === 1, JSON.stringify(seen.map((r) => [r.path.split("?")[0], r.authorization, r.accepted, r.xApiKey, r.browserHeader])));
+      check("the gateway got Freehand's requests under the address the page was built with", messages.length > 0 && messages.every((r) => r.accepted && r.version), JSON.stringify(messages[0] ?? null));
+      // (Freehand asks for the gateway's models too, with another limit. Nothing sent to a gateway declares a browser.)
+      const checks = seen.filter((r) => r.path === "/v1/models?limit=1"); // the page's own checks of a key
+      check("the key went as a bearer token, never in Anthropic's own header", seen.length >= 3 && seen.every((r) => r.authorization === "Bearer" && !r.xApiKey && !r.browserHeader) && checks.length === 2 && seen.filter((r) => !r.accepted).length === 1, JSON.stringify(seen.map((r) => [r.path.split("?")[0], r.authorization, r.accepted, r.xApiKey, r.browserHeader])));
       check("the work screen names the gateway", document.querySelector(".chip.gateway")?.textContent === host && $("st-api").dataset.tip.includes(host) && /API 200 in/.test($("st-api").textContent), `${document.querySelector(".chip.gateway")?.textContent} | ${$("st-api").textContent}`);
     }
 
@@ -177,21 +181,21 @@ export async function runSelftest(suite, app) {
       const share = () => width("side") / $("panes").getBoundingClientRect().width * 100;
       check("the default split is 70 : 30", Math.abs(share() - 30) < 1, `${(100 - share()).toFixed(1)} : ${share().toFixed(1)}`);
       check("the shell takes the lower half of the right column", Math.abs(height("shell-pane") / height("side") * 100 - 50) < 2);
-      const colsBefore = app.terms.claude.cols;
+      const colsBefore = app.terms.agent.cols;
       $("split-x").focus();
       for (let i = 0; i < 5; i++) $("split-x").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
       await sleep(400);
       check("the divider can be moved with the keyboard", Math.abs(share() - 40) < 1, share().toFixed(1));
-      check("the terminal is refitted to its new width", app.terms.claude.cols < colsBefore, `${colsBefore} -> ${app.terms.claude.cols} columns`);
+      check("the terminal is refitted to its new width", app.terms.agent.cols < colsBefore, `${colsBefore} -> ${app.terms.agent.cols} columns`);
       check("the size is remembered", JSON.parse(localStorage.getItem("unkernel-cc:layout") ?? "{}").side === 40, localStorage.getItem("unkernel-cc:layout"));
       $("split-x").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); await sleep(300);
       check("double-click resets the divider", Math.abs(share() - 30) < 1, share().toFixed(1));
-      const wide = app.terms.claude.cols;
+      const wide = app.terms.agent.cols;
       $("side-toggle").click(); await sleep(400);
-      check("Hide panel gives Claude Code the whole width", !visible("side") && app.terms.claude.cols > wide * 1.3 && $("side-toggle").textContent === "Show panel", `${wide} -> ${app.terms.claude.cols} columns`);
+      check("Hide panel gives Freehand the whole width", !visible("side") && app.terms.agent.cols > wide * 1.3 && $("side-toggle").textContent === "Show panel", `${wide} -> ${app.terms.agent.cols} columns`);
       check("that is remembered too", JSON.parse(localStorage.getItem("unkernel-cc:layout") ?? "{}").sideHidden === true);
       $("side-toggle").click(); await sleep(400);
-      check("Show panel brings the files and the shell back", visible("side") && app.terms.claude.cols === wide && app.terms.shell.cols > 10, `${app.terms.claude.cols} columns, shell ${app.terms.shell.cols}`);
+      check("Show panel brings the files and the shell back", visible("side") && app.terms.agent.cols === wide && app.terms.shell.cols > 10, `${app.terms.agent.cols} columns, shell ${app.terms.shell.cols}`);
       $("help").click(); await sleep(100);
       check("the tips open under the top bar", visible("help-pop") && $("help").getAttribute("aria-expanded") === "true" && /drag/.test($("help-pop").textContent));
       $("term").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); await sleep(50);
@@ -207,30 +211,30 @@ export async function runSelftest(suite, app) {
       check("the shell runs commands in the work folder", Number.isFinite(await shellRun("pwd; echo SHELL-$((6*7))", /\/home\/user\/work[\s\S]*SHELL-42/)));
       const before = out.shell.length; app.shell.write("exit\n"); await sleep(1500);
       check("the shell is reopened after exit", !!app.shell && Number.isFinite(await shellRun("echo BACK-$((1+1))", /BACK-2/)), `${out.shell.length - before} bytes since exit`);
-      check("Claude Code runs alongside", Number.isFinite(await until("claude", INPUT_SCREEN, 60000)));
+      check("Freehand runs alongside", Number.isFinite(await until("agent", INPUT_SCREEN, 60000)));
       localStorage.removeItem("unkernel-cc:layout");
     }
 
     else if (suite === "terminal") { // what a program asks of its terminal: the clipboard, links, the title
-      check("Claude Code is ready", Number.isFinite(await ready()));
+      check("Freehand is ready", Number.isFinite(await ready()));
       await start(); await sleep(500);
       stubClipboard(); stubOpen();
       const write = (term, data) => new Promise((done) => app.terms[term].write(data, done));
       const b64 = (text) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
-      // The clipboard (OSC 52). Claude Code sends this when text is selected with the mouse.
-      await write("claude", `\x1b]52;c;${b64("héllo wörld")}\x07`); await sleep(200);
+      // The clipboard (OSC 52). Freehand sends this when text is selected with the mouse and copied.
+      await write("agent", `\x1b]52;c;${b64("héllo wörld")}\x07`); await sleep(200);
       check("a program can set the clipboard, and the status bar says so", copied.at(-1) === "héllo wörld" && /Copied 11 characters/.test($("st-note").textContent), `${JSON.stringify(copied)}; ${$("st-note").textContent}`);
       await write("shell", `\x1b]52;c;${b64("from the shell")}\x1b\\`); await sleep(200);
       check("so can a program in the shell", copied.at(-1) === "from the shell");
       const before = copied.length;
-      await write("claude", "\x1b]52;c;?\x07"); await write("claude", "\x1b]52;c;not base64!\x07"); await sleep(200);
+      await write("agent", "\x1b]52;c;?\x07"); await write("agent", "\x1b]52;c;not base64!\x07"); await sleep(200);
       check("a request to read the clipboard is not answered", copied.length === before);
       navigator.clipboard.writeText = async () => { throw new DOMException("denied", "NotAllowedError"); };
       document.execCommand = () => false;
-      await write("claude", `\x1b]52;c;${b64("x")}\x07`); await sleep(200);
+      await write("agent", `\x1b]52;c;${b64("x")}\x07`); await sleep(200);
       check("when the browser refuses, that is said too", /did not allow copying/.test($("st-note").textContent) && $("st-note").classList.contains("warn"), $("st-note").textContent);
-      // Links (OSC 8). Claude Code marks the addresses in its output this way.
-      const links = app.terms.claude.options.linkHandler;
+      // Links (OSC 8): how a program marks the addresses in its output.
+      const links = app.terms.agent.options.linkHandler;
       links.hover(new MouseEvent("mousemove"), "https://example.com/docs?a=1"); await sleep(100);
       check("the status bar shows where a link leads while the pointer is on it", $("st-note").textContent === "Open https://example.com/docs?a=1", $("st-note").textContent);
       links.activate(new MouseEvent("click"), "https://example.com/docs?a=1");
@@ -239,22 +243,22 @@ export async function runSelftest(suite, app) {
       check("the address goes away with the pointer", !/example\.com/.test($("st-note").textContent), $("st-note").textContent);
       for (const uri of ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "not a url"]) links.activate(new MouseEvent("click"), uri);
       check("only web addresses are opened", opened.length === 1, JSON.stringify(opened.slice(1)));
-      // The title (OSC 0). Claude Code names the window after the session, with a mark that moves while it works.
-      await write("claude", "\x1b]0;\u2733 Fix the login bug\x07"); await sleep(100);
+      // The title (OSC 0): a program may name the window after what it is doing, with a mark in front.
+      await write("agent", "\x1b]0;\u2733 Fix the login bug\x07"); await sleep(100);
       check("the tab takes the title a program sets", document.title === "\u2733 Fix the login bug · unkernel-cc", document.title);
-      check("the topic is shown above Claude Code, without the mark", $("claude-title").textContent === "Fix the login bug", $("claude-title").textContent);
-      await write("claude", "\x1b]0;\u2733 Claude Code\x07"); await sleep(100);
-      check("the plain name is not repeated there", $("claude-title").textContent === "" && document.title === "\u2733 Claude Code · unkernel-cc", `${$("claude-title").textContent}|${document.title}`);
-      check("the terminals let Option (Shift elsewhere) select text while a program tracks the mouse", app.terms.claude.options.macOptionClickForcesSelection === true);
-      // A file dropped on Claude Code: uploaded, and its path put into the prompt
+      check("the topic is shown above Freehand, without the mark", $("agent-title").textContent === "Fix the login bug", $("agent-title").textContent);
+      await write("agent", "\x1b]0;\u2733 Freehand\x07"); await sleep(100);
+      check("the plain name is not repeated there", $("agent-title").textContent === "" && document.title === "\u2733 Freehand · unkernel-cc", `${$("agent-title").textContent}|${document.title}`);
+      check("the terminals let Option (Shift elsewhere) select text while a program tracks the mouse", app.terms.agent.options.macOptionClickForcesSelection === true);
+      // A file dropped on Freehand: uploaded, and its path put into the prompt
       const dropped = new DataTransfer();
       dropped.items.add(new File(["dropped\n"], "drop me.txt"));
-      const from = out.claude.length;
-      $("claude-pane").dispatchEvent(new DragEvent("dragenter", { dataTransfer: dropped, bubbles: true, cancelable: true }));
-      check("dragging a file over Claude Code shows where it will go", visible("claude-drop"), $("claude-drop").textContent);
-      $("claude-pane").dispatchEvent(new DragEvent("drop", { dataTransfer: dropped, bubbles: true, cancelable: true }));
-      const named = await until("claude", /drop\\?\s*me\.txt/, 8000, from);
-      check("a file dropped on Claude Code is uploaded and named in the prompt", Number.isFinite(named) && (await app.machine.exec("cat 'drop me.txt'")) === "dropped" && !visible("claude-drop"), out.claude.slice(from).trim().slice(-160));
+      const from = out.agent.length;
+      $("agent-pane").dispatchEvent(new DragEvent("dragenter", { dataTransfer: dropped, bubbles: true, cancelable: true }));
+      check("dragging a file over Freehand shows where it will go", visible("agent-drop"), $("agent-drop").textContent);
+      $("agent-pane").dispatchEvent(new DragEvent("drop", { dataTransfer: dropped, bubbles: true, cancelable: true }));
+      const named = await until("agent", /drop\\?\s*me\.txt/, 8000, from);
+      check("a file dropped on Freehand is uploaded and named in the prompt", Number.isFinite(named) && (await app.machine.exec("cat 'drop me.txt'")) === "dropped" && !visible("agent-drop"), out.agent.slice(from).trim().slice(-160));
       await app.machine.exec("rm -f 'drop me.txt'");
     }
 
@@ -388,29 +392,28 @@ export async function runSelftest(suite, app) {
       sessionStorage.clear();
     }
 
-    else if (suite === "pause") { // pausing Claude Code while the tab is hidden (run with ?pauseAfter=600)
-      check("Claude Code is ready", Number.isFinite(await ready()));
+    else if (suite === "pause") { // pausing Freehand while the tab is hidden (run with ?pauseAfter=600)
+      check("Freehand is ready", Number.isFinite(await ready()));
       await start(); await sleep(1500);
       const hide = (hidden) => { Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden }); document.dispatchEvent(new Event("visibilitychange")); };
-      const echoes = async (ch) => { const from = out.claude.length; app.claude.write(ch); return Number.isFinite(await until("claude", new RegExp(ch), 2500, from)); };
+      const echoes = async (ch) => { const from = out.agent.length; app.agent.write(ch); return Number.isFinite(await until("agent", new RegExp(ch), 2500, from)); };
       check("a key is echoed while visible", await echoes("q"));
-      app.claude.write("\x7f"); await sleep(16000); // idle long enough to count as idle
+      app.agent.write("\x7f"); await sleep(16000); // idle long enough to count as idle
       hide(true); await sleep(2500);
-      check("hidden and idle: Claude Code is paused", app.status.paused && $("st-state").dataset.state === "paused", $("st-state-text").textContent);
+      check("hidden and idle: Freehand is paused", app.status.paused && $("st-state").dataset.state === "paused", $("st-state-text").textContent);
       check("paused: keys are not processed", !(await echoes("w")));
       hide(false); await sleep(300);
-      check("visible again: it resumes and catches up", !app.status.paused && Number.isFinite(await until("claude", /w/, 5000, out.claude.length - 200)) && $("st-state").dataset.state === "ready");
-      app.claude.write("\x7f"); await sleep(300);
+      check("visible again: it resumes and catches up", !app.status.paused && Number.isFinite(await until("agent", /w/, 5000, out.agent.length - 200)) && $("st-state").dataset.state === "ready");
+      app.agent.write("\x7f"); await sleep(300);
       // Not while working: a request in flight keeps it running
-      const from = out.claude.length;
-      app.claude.write("say pong"); await sleep(300); app.claude.write("\r"); await sleep(2500);
+      app.agent.write("say pong"); await sleep(300); app.agent.write("\r"); await sleep(2500);
       hide(true); await sleep(3000);
       check("hidden while a reply is streaming: not paused", !app.status.paused);
-      check("the reply completes in the background", Number.isFinite(await until("claude", /END-OF-MOCK-\d+/, 60000, from)));
+      check("the reply completes in the background", Number.isFinite(await untilReply(0, 60000)));
       hide(false); await sleep(500);
-      // Nor while a command runs: no request is in flight then, but Claude Code keeps drawing its progress line
+      // Nor while a command runs: no request is in flight then, but Freehand keeps drawing its progress line
       const seen = replyId();
-      app.claude.write("mock-tool: sleep 12; echo done > slept.txt"); await sleep(300); app.claude.write("\r"); await sleep(4000);
+      app.agent.write("mock-tool: sleep 12; echo done > slept.txt"); await sleep(300); app.agent.write("\r"); await sleep(4000);
       hide(true);
       let pausedMeanwhile = false;
       for (const t = performance.now(); performance.now() - t < 90000 && replyId() <= seen; await sleep(100)) pausedMeanwhile ||= app.status.paused;
@@ -422,32 +425,24 @@ export async function runSelftest(suite, app) {
 
     else if (suite === "perf") { // measurements, not checks
       const toInput = await ready();
-      check("Claude Code reaches its input screen", Number.isFinite(toInput));
+      check("Freehand reaches its input screen", Number.isFinite(toInput));
       timings.pageOpenToInput = performance.now();
       await start(); await sleep(2500);
       const echo = [];
-      for (const ch of "qwxyz") { const from = out.claude.length; const t = performance.now(); app.claude.write(ch); const d = await until("claude", new RegExp(ch), 5000, from); if (Number.isFinite(d)) echo.push(performance.now() - t); await sleep(400); }
+      for (const ch of "qwxyz") { const from = out.agent.length; const t = performance.now(); app.agent.write(ch); const d = await until("agent", new RegExp(ch), 5000, from); if (Number.isFinite(d)) echo.push(performance.now() - t); await sleep(400); }
       echo.sort((a, b) => a - b); timings.keyEcho = echo[echo.length >> 1];
       let lastReply = 0;
       for (const round of [1, 2]) {
-        const from = out.claude.length, calls = app.bridgeLog.length;
-        app.claude.write(round === 1 ? " say pong" : "say pong again"); await sleep(300);
-        const sent = performance.now(); app.claude.write("\r");
+        const calls = app.bridgeLog.length;
+        app.agent.write(round === 1 ? " say pong" : "say pong again"); await sleep(300);
+        const sent = performance.now(); app.agent.write("\r");
         while (app.bridgeLog.length === calls && performance.now() - sent < 60000) await sleep(20);
         timings[`enterToApi${round}`] = app.bridgeLog.length > calls ? app.bridgeLog[calls].at - sent : NaN;
         if (app.TEST.mock) { // the mock numbers each reply with the length of the conversation; wait for one newer than the last round's
-          const newer = async (re, ms) => {
-            while (performance.now() - sent < ms) {
-              const ids = [...out.claude.slice(from).matchAll(re)].map((x) => Number(x[1])).filter((id) => id > lastReply);
-              if (ids.length) return { at: performance.now() - sent, id: Math.max(...ids) };
-              await sleep(20);
-            }
-            return { at: NaN, id: lastReply };
-          };
-          timings[`enterToFirstText${round}`] = (await newer(/r(\d+)w0/g, 60000)).at;
-          const end = await newer(/END-OF-MOCK-(\d+)/g, 120000);
-          timings[`enterToReplyEnd${round}`] = end.at; lastReply = end.id;
-        } else await until("claude", /Not\s*logged\s*in|Invalid\s*API\s*key/, 30000, from);
+          timings[`enterToFirstText${round}`] = Number.isFinite(await untilReply(lastReply, 60000, /r(\d+)w\d/g)) ? performance.now() - sent : NaN;
+          timings[`enterToReplyEnd${round}`] = NaN;
+          if (Number.isFinite(await untilReply(lastReply, 120000))) { timings[`enterToReplyEnd${round}`] = performance.now() - sent; lastReply = replyId(); }
+        } else await untilScreen("agent", REJECTED, 30000);
         await sleep(1500);
       }
       timings.diskInflatedMB = (await app.machine.stats()).disk.bytesInflated / 1048576;

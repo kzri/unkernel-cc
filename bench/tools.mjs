@@ -1,18 +1,18 @@
-// What does it cost Claude Code to run a command? Its Bash tool starts a bash for every command, and most commands
+// What does it cost Freehand to run a command? Its bash tool starts a bash for every command, and most commands
 // start more programs. Measured on the machine the page resumes (COLD=1: a boot), with the mock API.
 //   node --experimental-wasm-jspi bench/tools.mjs     ROUNDS=6: six rounds of the five commands (five by default)
 //   ASLR=1: with address-space randomisation in the guest, as it was before
-//   ENV='{"BUN_JSC_useJIT":"0"}': more environment variables for Claude Code, to compare a setting (boots: a saved
+//   ENV='{"UNKERNEL_CC_REFRESH":"0"}': more environment variables for Freehand, to compare a setting (boots: a saved
 //   machine cannot be resumed with another environment)
 import { mockApi } from "../src/bridge.mjs";
-import { boot, median, sleep, startClaude } from "./lib.mjs";
+import { boot, median, READY, sleep, startAgent } from "./lib.mjs";
 
 const commands = ["git --version", "ls -la", "git status", "cat notes.txt", "seq 1 400"];
 const rounds = Number(process.env.ROUNDS ?? 5);
 const mock = mockApi({ deltas: 20, intervalMs: 10 });
-const main = []; // when each request of Claude Code's main loop (the one that carries the tools) was made
+const main = []; // when each request of Freehand's own loop was made (not the one that names the session)
 const fetchImpl = (url, init) => {
-  try { if (JSON.parse(new TextDecoder().decode(init.body)).tools?.length) main.push(performance.now()); } catch { /* no body */ }
+  try { if (/You are a coding agent/.test(JSON.stringify(JSON.parse(new TextDecoder().decode(init.body)).system ?? ""))) main.push(performance.now()); } catch { /* no body */ }
   return mock(url, init);
 };
 const { machine, calls, done } = await boot({ test: { fetchImpl, env: JSON.parse(process.env.ENV ?? "{}") } });
@@ -33,16 +33,11 @@ for (const [label, n, command] of loops) {
   console.log(`  ${label.padEnd(32)} ${runs.map((ms) => ms.toFixed(1).padStart(6)).join(" ")}`);
 }
 
-// The mock cannot answer the safety check of Claude Code's auto mode, so these commands are allowed up front.
-// (Claude Code reads its settings again when the file changes. A command that reads outside the work folder is
-// checked all the same.)
 await machine.exec("seq 1 40 > notes.txt");
-const settings = { permissions: { allow: commands.map((c) => `Bash(${c})`) } };
-await machine.exec(`mkdir -p ~/.claude && cat > ~/.claude/settings.json <<'JSON'\n${JSON.stringify(settings)}\nJSON`);
-const c = await startClaude(machine);
-await c.until(/auto\s*mode\s*on/, 120000); await sleep(2500);
+const c = await startAgent(machine);
+await c.until(READY, 120000); await sleep(2500);
 const settled = async () => { for (let n = -1; n !== done.length || calls.length > done.length;) { n = done.length; await sleep(1200); } };
-// Type a prompt (key by key: a burst is taken for a paste, and Enter then does not send it) and wait for `requests`
+// Type a prompt (key by key, as a person does) and wait for `requests`
 // requests of the main loop. Returns when they were made.
 const turn = async (prompt, requests) => {
   const before = main.length;
@@ -55,7 +50,7 @@ const turn = async (prompt, requests) => {
   return main.slice(before, before + requests);
 };
 await turn("say pong", 1); // the first prompt of a session does work of its own
-console.log(`\nClaude Code runs a command with its Bash tool (ms from the request that is answered with the command to the one that carries its result; ${rounds} runs)`);
+console.log(`\nFreehand runs a command with its bash tool (ms from the request that is answered with the command to the one that carries its result; ${rounds} runs)`);
 const times = commands.map(() => []);
 const started = performance.now();
 for (let round = 0; round < rounds; round++) {

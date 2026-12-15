@@ -27,7 +27,7 @@ const upstream = (handler) => { const seen = []; return { seen, fetchImpl: async
 test("a GET is forwarded with the host's key and the response comes back as HTTP/1.1", async () => {
   const up = upstream(() => new Response('{"ok":true}', { status: 200, headers: { "content-type": "application/json", "request-id": "req_1" } }));
   const log = [];
-  const { c, text } = connection(["GET /v1/models?limit=1 HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nAuthorization: Bearer placeholder\r\nUser-Agent: claude\r\nAccept-Encoding: gzip\r\nConnection: keep-alive\r\nX-Custom: 1\r\n\r\n"]);
+  const { c, text } = connection(["GET /v1/models?limit=1 HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nAuthorization: Bearer placeholder\r\nUser-Agent: freehand\r\nAccept-Encoding: gzip\r\nConnection: keep-alive\r\nX-Custom: 1\r\n\r\n"]);
   await apiBridge({ upstream: "https://api.example", getKey: () => "real-key", log: (e) => log.push(e), fetchImpl: up.fetchImpl })(c);
 
   const sent = up.seen[0];
@@ -57,7 +57,7 @@ test("to a gateway the key goes as a bearer token, under the gateway's path, and
   assert.equal(sent.headers.authorization, "Bearer gateway-key");
   assert.equal(sent.headers["x-api-key"], undefined);
   assert.equal(sent.headers["anthropic-dangerous-direct-browser-access"], undefined);
-  assert.equal(sent.headers["anthropic-version"], "2023-06-01"); // Claude Code's own headers go along
+  assert.equal(sent.headers["anthropic-version"], "2023-06-01"); // the program's own headers go along
   assert.equal(sent.headers["anthropic-beta"], "a,b");
 });
 
@@ -122,30 +122,39 @@ test("a connection closed without a request does nothing", async () => {
   assert.equal(written.length, 0);
 });
 
+const MAIN = "You are a coding agent. You run inside a minimal framework."; // how the prompt of Freehand's loop begins
+
+// Freehand names a session with a call of its own, which carries the first message and the tools as well.
+test("mockApi: a call that is not the agent's loop gets a short reply, and never a command to run", async () => {
+  const api = mockApi({ deltas: 50, intervalMs: 1 });
+  const body = { model: "claude-opus-5-5", stream: true, system: "Name this conversation.", tools: [{ name: "bash" }], messages: [{ role: "user", content: "mock-tool: ls" }] };
+  const events = (await (await api("https://x/v1/messages", { body: enc.encode(JSON.stringify(body)) })).text()).trim().split("\n\n").map((block) => JSON.parse(block.split("\n")[1].slice(6)));
+  assert.equal(events.filter((e) => e.type === "content_block_delta").length, 4); // three words and the end mark
+  assert.ok(!events.some((e) => e.content_block?.type === "tool_use"));
+});
+
 test("mockApi: a streaming request gets a well-formed event stream, numbered by conversation length", async () => {
   const api = mockApi({ deltas: 4, intervalMs: 1 });
-  const res = await api("https://x/v1/messages", { body: enc.encode(JSON.stringify({ model: "claude-opus-5-5", stream: true, messages: [{}, {}, {}] })) });
+  const res = await api("https://x/v1/messages", { body: enc.encode(JSON.stringify({ model: "claude-opus-5-5", stream: true, system: MAIN, messages: [{}, {}, {}] })) });
   assert.equal(res.headers.get("content-type"), "text/event-stream");
   const events = (await res.text()).trim().split("\n\n").map((block) => JSON.parse(block.split("\n")[1].slice(6)));
   assert.deepEqual(events.map((e) => e.type), ["message_start", "content_block_start", ...Array(5).fill("content_block_delta"), "content_block_stop", "message_delta", "message_stop"]);
   const text = events.filter((e) => e.type === "content_block_delta").map((e) => e.delta.text).join("");
-  assert.match(text, /^r3w0 r3w1 r3w2 r3w3 \nEND-OF-MOCK-3$/);
+  assert.match(text, /^r3w0 r3w1 r3w2 r3w3 \n\nEND-OF-MOCK-3$/);
 });
 
-// Claude Code joins replies that share a message id into one message. With one id for all replies, a conversation
-// with two tool calls came back with both results and the prompt in its last message, and the mock asked for the
-// command again without end.
+// Every reply has an id of its own, as with the real API: an agent may join replies that share one.
 test("mockApi: a tool call and the reply to its result are messages of their own", async () => {
   const api = mockApi({ deltas: 1, intervalMs: 1 });
-  const tools = [{ name: "Bash" }];
+  const tools = [{ name: "bash" }];
   const ask = async (messages) => {
-    const res = await api("https://x/v1/messages", { body: enc.encode(JSON.stringify({ model: "claude-opus-5-5", stream: true, tools, messages })) });
+    const res = await api("https://x/v1/messages", { body: enc.encode(JSON.stringify({ model: "claude-opus-5-5", stream: true, system: MAIN, tools, messages })) });
     return (await res.text()).trim().split("\n\n").map((block) => JSON.parse(block.split("\n")[1].slice(6)));
   };
   const prompt = { role: "user", content: [{ type: "text", text: "mock-tool: seq 1 3" }] };
   const call = await ask([prompt]);
   const use = call.find((e) => e.type === "content_block_start").content_block;
-  assert.deepEqual([use.type, use.name], ["tool_use", "Bash"]);
+  assert.deepEqual([use.type, use.name], ["tool_use", "bash"]);
   assert.deepEqual(JSON.parse(call.find((e) => e.type === "content_block_delta").delta.partial_json).command, "seq 1 3");
   assert.equal(call.find((e) => e.type === "message_delta").delta.stop_reason, "tool_use");
   const result = { role: "user", content: [{ type: "tool_result", tool_use_id: use.id, content: "1\n2\n3" }] };

@@ -86,62 +86,57 @@ const parts = async (change = (s) => s) => ({
 const plain = (s) => s.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[()][0-9A-B]/g, "");
 const eventually = async (probe, ms = 20000) => { for (const t = Date.now(); Date.now() - t < ms; await new Promise((r) => setTimeout(r, 20))) if (probe()) return true; return false; };
 
-test("the built snapshot is resumed: Claude Code is there at once and takes input", { skip: !built && "run npm run disk first" }, async () => {
+test("the built snapshot is resumed: Freehand is there at once and takes input", { skip: !built && "run npm run disk first" }, async () => {
   const machine = await createMachine(await parts(), { test: { mock: true } });
   assert.deepEqual([machine.info.start, machine.info.note], ["restored", ""]);
   let text = "";
   const started = performance.now();
   let ended = false;
-  const claude = await machine.spawn("claude", { cols: 100, rows: 30 }, (b) => { text += plain(dec.decode(b)); }, () => { ended = true; });
-  assert.equal(claude.resumed, true, "the running Claude Code was taken over");
-  assert.ok(/Claude\s*Code/.test(text), "the saved screen is played into the terminal at once");
+  const agent = await machine.spawn("agent", { cols: 100, rows: 30 }, (b) => { text += plain(dec.decode(b)); }, () => { ended = true; });
+  assert.equal(agent.resumed, true, "the running Freehand was taken over");
+  assert.ok(/Freehand/.test(text), "the saved screen is played into the terminal at once");
   assert.ok(performance.now() - started < 3000, "no cold start");
   const from = text.length;
-  claude.write("zq");
-  assert.ok(await eventually(() => /zq/.test(text.slice(from))), "typed keys are echoed by the resumed Claude Code");
+  agent.write("zq");
+  assert.ok(await eventually(() => /zq/.test(text.slice(from))), "typed keys are echoed by the resumed Freehand");
   assert.equal(await machine.exec("pwd"), "/home/user/work");
   assert.equal(await machine.exec("id -un", { user: "root" }), "root");
   assert.equal(await machine.exec("cat /proc/sys/kernel/randomize_va_space"), "0", "the snapshot carries the kernel settings made at boot");
-  // The snapshot holds one Claude Code. Once that has exited, the next one is started.
-  claude.kill();
+  // The snapshot holds one Freehand. Once that has exited, the next one is started.
+  agent.kill();
   assert.ok(await eventually(() => ended), "it exits when asked");
-  const next = await machine.spawn("claude", { cols: 100, rows: 30 }, () => {}, () => {});
+  const next = await machine.spawn("agent", { cols: 100, rows: 30 }, () => {}, () => {});
   assert.equal(next.resumed, false);
   next.kill();
 });
 
-// Claude Code acts on the date it was first started (kept in its config). In a snapshot that date is the build's:
-// an hour later, a dialog meant for long-time users came up after the first reply of every session and held back
-// the next prompt. The restore sets the date to now. Here the guest's clock is put three hours ahead first, which
-// is what resuming a three-hour-old build looks like to Claude Code.
-test("an old build behaves like a new one: prompt after prompt is sent", { skip: !built && "run npm run disk first" }, async () => {
+// The saved machine is taken once Freehand's launcher has loaded the Anthropic library (12 s of the guest's CPU,
+// scripts/freehand-launch.py). So the first prompt of a resumed session is sent as soon as the later ones.
+test("a resumed Freehand sends prompt after prompt, the first without a wait", { skip: !built && "run npm run disk first" }, async () => {
   const mock = mockApi({ deltas: 4, intervalMs: 10 });
-  const sent = []; // the requests of the main loop (those that offer tools)
+  const sent = []; // the requests of Freehand's own loop
   const fetchImpl = async (url, init) => {
     let body = {};
     try { body = JSON.parse(dec.decode(init.body)); } catch { /* no body */ }
-    if (body.tools?.length) sent.push(performance.now());
+    if (/You are a coding agent/.test(JSON.stringify(body.system ?? ""))) sent.push(performance.now());
     return mock(url, init);
   };
-  const machine = await createMachine(await parts(), { test: { fetchImpl, clockAhead: 3 * 3600 } });
+  const machine = await createMachine(await parts(), { test: { fetchImpl } });
   machine.setKey("test-key");
   assert.equal(machine.info.start, "restored");
-  const [first, now] = (await machine.exec(`grep -o '"firstStartTime": *"[^"]*"' /home/user/.claude.json | cut -d'"' -f4; date -u +%Y-%m-%dT%H:%M:%SZ`)).split("\n");
-  assert.ok(Date.parse(now) - Date.now() > 2.9 * 3600_000, `the guest's clock is ahead (${now})`);
-  assert.ok(Math.abs(Date.parse(now) - Date.parse(first)) < 60_000, `Claude Code is told it was first started now (${first}, now ${now})`);
-  let text = "";
-  const claude = await machine.spawn("claude", { cols: 120, rows: 40 }, (b) => { text += plain(dec.decode(b, { stream: true })); }, () => {});
+  const agent = await machine.spawn("agent", { cols: 120, rows: 40 }, () => {}, () => {});
   await new Promise((r) => setTimeout(r, 1500));
   for (const round of [1, 2, 3]) {
     const before = sent.length;
-    for (const ch of `say pong ${round}`) { claude.write(ch); await new Promise((r) => setTimeout(r, 20)); } // typed, not pasted
+    for (const ch of `say pong ${round}`) { agent.write(ch); await new Promise((r) => setTimeout(r, 20)); }
     await new Promise((r) => setTimeout(r, 500));
-    claude.write("\r");
+    const entered = performance.now();
+    agent.write("\r");
     assert.ok(await eventually(() => sent.length > before, 15000), `prompt ${round} is sent`);
-    await new Promise((r) => setTimeout(r, 3000)); // the reply ends; a dialog would come up now
+    if (round === 1) assert.ok(sent[before] - entered < 6000, `the first prompt is sent at once (${((sent[before] - entered) / 1000).toFixed(1)} s)`);
+    await new Promise((r) => setTimeout(r, 3000)); // the reply ends
   }
-  assert.ok(!/Autocompact now defaults|Sends when this closes/.test(text), "no dialog came up");
-  claude.kill();
+  agent.kill();
 });
 
 test("a snapshot of another disk is not used: the machine boots instead", { skip: !built && "run npm run disk first" }, async () => {
@@ -164,9 +159,9 @@ test("a snapshot unpacked ahead of time is resumed just the same", { skip: !buil
   const machine = await createMachine({ ...all, snapshot: ahead }, { test: { mock: true } });
   assert.deepEqual([machine.info.start, machine.info.note], ["restored", ""]);
   assert.equal((await ahead).restore.memory.length, 0, "the copy of the guest's memory is let go once the machine has it");
-  const claude = await machine.spawn("claude", { cols: 100, rows: 30 }, () => {}, () => {});
-  assert.equal(claude.resumed, true);
-  claude.kill();
+  const agent = await machine.spawn("agent", { cols: 100, rows: 30 }, () => {}, () => {});
+  assert.equal(agent.resumed, true);
+  agent.kill();
 });
 
 test("if unpacking ahead of time failed, the machine boots instead and says why", { skip: !built && "run npm run disk first" }, async () => {

@@ -29,12 +29,12 @@
     </header>
 
     <section class="gate-hero" aria-label="About">
-      <p class="eyebrow">Claude Code &middot; in a single file</p>
-      <h1>Claude Code on a Linux that runs inside this page.</h1>
+      <p class="eyebrow">Freehand &middot; in a single file</p>
+      <h1>Freehand on a Linux that runs inside this page.</h1>
       <p class="lead">No server and no install. One HTML file, opened straight from disk.</p>
       <ul class="assure">
         <li><span class="tile"><i class="i i-key"></i></span><div><b>Your key stays in this browser</b><span>It is sent only to {{api-host}} and never given to the guest.</span></div></li>
-        <li><span class="tile"><i class="i i-box"></i></span><div><b>Sealed off from the network</b><span>The Linux guest has none. Only Claude Code's API calls leave the page.</span></div></li>
+        <li><span class="tile"><i class="i i-box"></i></span><div><b>Sealed in this page</b><span>Freehand runs commands without asking first, in a Linux guest that has no network. Only its API calls leave the page.</span></div></li>
         <li><span class="tile"><i class="i i-database"></i></span><div><b>Your work is kept</b><span>Everything in ~/work is saved in this browser between sessions.</span></div></li>
       </ul>
     </section>
@@ -66,7 +66,7 @@
       <ol class="steps" id="boot-steps" aria-hidden="true">
         <li data-at="0"><i class="pip"></i>Unpack</li>
         <li data-at="35"><i class="pip"></i>Linux</li>
-        <li data-at="60"><i class="pip"></i>Claude Code</li>
+        <li data-at="60"><i class="pip"></i>Freehand</li>
         <li data-at="100"><i class="pip"></i>Ready</li>
       </ol>
       <p id="boot-facts" class="facts"></p><!-- what is running, filled in as it becomes known -->
@@ -74,14 +74,14 @@
   </div>
 </div>
 
-<!-- 2. The work screen: a bar on top, Claude Code on the left, the work folder and a shell on the right, a status bar below. -->
+<!-- 2. The work screen: a bar on top, Freehand on the left, the work folder and a shell on the right, a status bar below. -->
 <div id="app">
   <header id="appbar">
     <span class="brand"><svg class="mark" width="24" height="24" aria-hidden="true"><use href="#mark"/></svg><span class="wordmark">unkernel<b>-cc</b></span></span>
     <span class="sep wide" aria-hidden="true"></span>
     <span class="crumb"><i class="i i-folder"></i><span>Workspace</span><code>~/work</code></span>
     <span class="grow"></span>
-    <span class="chip" data-tip="The Linux guest has no network. Only Claude Code's API calls leave this page, straight to {{api-host}}."><i class="i i-shield"></i>Sandboxed</span>
+    <span class="chip" data-tip="The Linux guest has no network. Only Freehand's API calls leave this page, straight to {{api-host}}."><i class="i i-shield"></i>Sandboxed</span>
     <span class="chip" data-tip="The API key is kept on the page side and is never given to the guest."><i class="i i-lock"></i>Key protected</span>
     {{gateway-chip}}
     <span class="sep" aria-hidden="true"></span>
@@ -92,32 +92,33 @@
       <p class="eyebrow">Good to know</p>
       <dl>
         <dt><kbd id="help-select">Shift</kbd> + drag</dt><dd>Selects text in a terminal, also while a program there uses the mouse.</dd>
-        <dt>Drop files</dt><dd>On a panel, to upload them into ~/work. Dropped on Claude Code, their paths go into the prompt.</dd>
+        <dt>Drop files</dt><dd>On a panel, to upload them into ~/work. Dropped on Freehand, their paths go into the prompt.</dd>
         <dt>Links</dt><dd>A click opens them in a new tab. The status bar shows where they lead.</dd>
         <dt>Dividers</dt><dd>Drag them, or focus one and use the arrow keys. A double-click resets it.</dd>
-        <dt>Hidden tab</dt><dd>Claude Code is paused while it is idle and the tab is hidden. Work in progress goes on.</dd>
+        <dt>Commands</dt><dd>Freehand runs what the model asks for without asking you first. They run in this page's Linux, which has no network and only the files of ~/work.</dd>
+        <dt>Hidden tab</dt><dd>Freehand is paused while it is idle and the tab is hidden. Work in progress goes on.</dd>
         <dt>Closing the tab</dt><dd>Ends the conversation. The files in ~/work stay.</dd>
         <dt>Saved key</dt><dd>Stays until you start once with &ldquo;Save key in this browser&rdquo; unchecked. Nothing on this screen removes it.</dd>
       </dl>
     </div>
   </header>
   <main id="panes">
-    <section id="claude-pane" class="pane" aria-label="Claude Code">
+    <section id="agent-pane" class="pane" aria-label="Freehand">
       <header class="pane-head">
-        <i class="i i-sparkle badge"></i><span class="title">Claude Code</span><span id="claude-title" class="subtitle"></span><span class="grow"></span>
-        <button id="restart" class="ghost with-icon" data-tip="Start Claude Code again (files are kept)"><i class="i i-refresh"></i><span>Restart</span></button>
+        <i class="i i-sparkle badge"></i><span class="title">Freehand</span><span id="agent-title" class="subtitle"></span><span class="grow"></span>
+        <button id="restart" class="ghost with-icon" data-tip="Start Freehand again (files are kept)"><i class="i i-refresh"></i><span>Restart</span></button>
       </header>
       <div class="pane-body">
         <div id="term" class="term"></div>
-        <div id="starting" class="overlay quiet" hidden><p><i class="spinner" aria-hidden="true"></i>Starting Claude Code&hellip;</p></div>
+        <div id="starting" class="overlay quiet" hidden><p><i class="spinner" aria-hidden="true"></i>Starting Freehand&hellip;</p></div>
         <div id="ended" class="overlay" hidden>
           <div class="card dialog">
             <span class="tile"><i class="i i-power"></i></span>
-            <div><p class="dialog-title">Claude Code has exited.</p><p class="dialog-sub">The files in ~/work are kept.</p></div>
+            <div><p class="dialog-title">Freehand has exited.</p><p class="dialog-sub">The files in ~/work are kept.</p></div>
             <button id="again" class="primary">Restart</button>
           </div>
         </div>
-        <div id="claude-drop" class="drop-hint" hidden><span><i class="i i-upload"></i>Drop to upload into ~/work and name in the prompt</span></div>
+        <div id="agent-drop" class="drop-hint" hidden><span><i class="i i-upload"></i>Drop to upload into ~/work and name in the prompt</span></div>
       </div>
     </section>
     <div id="split-x" class="splitter x" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" tabindex="0"></div>
@@ -135,7 +136,7 @@
             <div id="empty" class="empty">
               <span class="tile"><i class="i i-folder-open"></i></span>
               <b>No files yet</b>
-              <p>Files that Claude Code or the shell create appear here. Drop files on this panel to upload them.</p>
+              <p>Files that Freehand or the shell create appear here. Drop files on this panel to upload them.</p>
             </div>
             <div id="tree" role="tree" aria-label="Files in ~/work"></div>
           </div>

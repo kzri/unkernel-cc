@@ -46,7 +46,7 @@ after(() => { setTimeout(() => process.exit(0), 100).unref(); }); // the kernel 
 
 test("the machine reports its versions", () => {
   assert.match(machine.info.kernelVersion, /^\d+\.\d+/);
-  assert.equal(machine.info.claudeVersion, "0.0.0-test");
+  assert.equal(machine.info.agentVersion, "0.0.0-test");
 });
 
 test("commands run in the work folder, as the unprivileged user", async () => {

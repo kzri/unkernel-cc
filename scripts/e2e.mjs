@@ -27,8 +27,7 @@ const SUITES = {
   persist: [`selftest=persist1&${offline}`, `selftest=persist2&${offline}`, `selftest=reset&${offline}`],
   pause: [`selftest=pause&${offline}&pauseAfter=600`],
   inline: [`selftest=smoke&${offline}&mode=inline`], // the fallback without a Worker
-  cold: [`selftest=smoke&${offline}&start=cold`],    // without the snapshot: boot Linux and start Claude Code
-  aged: [`selftest=smoke&${offline}&clockAhead=${40 * 86400}`], // as if the build were 40 days old
+  cold: [`selftest=smoke&${offline}&start=cold`],    // without the snapshot: boot Linux and start Freehand
   late: [`selftest=gate&${offline}&early=0`],         // without starting the worker while the page loads
   gate: [`selftest=gate&${offline}&fill=1`],
   demo: [`selftest=demo&${offline}${process.env.VIEW ? `&view=${encodeURIComponent(process.env.VIEW)}` : ""}`],
@@ -38,7 +37,7 @@ const SUITES = {
   perf: [`selftest=perf&${offline}`],
   gateway: [], // prepared below: it needs a gateway to talk to and a page built for it
 };
-const DEFAULT = ["smoke", "layout", "files", "terminal", "many", "persist", "pause", "inline", "cold", "aged", "late", "gateway"];
+const DEFAULT = ["smoke", "layout", "files", "terminal", "many", "persist", "pause", "inline", "cold", "late", "gateway"];
 // Suites that need something set up first. Returns the page to open, its loads, and what to undo afterwards.
 const PREPARE = {
   async gateway() { // start scripts/fake-gateway.mjs and build a page whose API calls go to it; the key is the stand-in's own

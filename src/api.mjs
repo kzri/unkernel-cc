@@ -1,8 +1,8 @@
-// Where Claude Code's API calls go: api.anthropic.com, or a gateway that speaks the same API (LiteLLM, for one),
+// Where Freehand's API calls go: api.anthropic.com, or a gateway that speaks the same API (LiteLLM, for one),
 // chosen when the page is built:
 //   API_URL=https://gateway.example npm run build
-// The address is what Claude Code itself takes as ANTHROPIC_BASE_URL, and the key entered on the page is sent the
-// way Claude Code sends ANTHROPIC_AUTH_TOKEN. Nothing at run time can change the address: a key goes only where the
+// The address is the one under which the gateway serves Anthropic's Messages API (/v1/messages is added to it; for
+// LiteLLM its base address, without /v1), and the key entered on the page is sent as a bearer token. Nothing at run time can change the address: a key goes only where the
 // key screen says. No DOM here; scripts/build.mjs uses this too.
 
 export const ANTHROPIC = "https://api.anthropic.com";
@@ -28,8 +28,8 @@ export function isUnencrypted(api) {
   return url.protocol === "http:" && !/^(localhost|127(\.\d+){3}|\[::1\])$/.test(url.hostname) && !url.hostname.endsWith(".localhost");
 }
 
-// The header that carries the key: Anthropic's own for an API key, or for a gateway a bearer token, as Claude Code
-// sends ANTHROPIC_AUTH_TOKEN. And the header Anthropic wants on a call made straight from a browser.
+// The header that carries the key: Anthropic's own for an API key, or for a gateway a bearer token (LiteLLM
+// takes its keys so). And the header Anthropic wants on a call made straight from a browser.
 export const keyHeaders = (key, gateway) => (gateway ? { authorization: `Bearer ${key}` } : { "x-api-key": key });
 export const browserHeaders = (gateway) => (gateway ? {} : { "anthropic-dangerous-direct-browser-access": "true" });
 
@@ -44,7 +44,7 @@ export function apiTexts(api) {
     "key-sub": gateway ? `Start a session with your key for ${host}.` : "Start a session with your Anthropic API key.",
     "key-placeholder": gateway ? "sk-…" : "sk-ant-…",
     "key-hint": `The key stays in this page and is sent only to ${host}.${isUnencrypted(api) ? " That connection is not encrypted." : ""}`,
-    "gateway-chip": gateway ? `<span class="chip gateway" data-tip="Claude Code's API calls go to this gateway, not to api.anthropic.com."><i class="i i-link"></i><span>${host}</span></span>` : "",
+    "gateway-chip": gateway ? `<span class="chip gateway" data-tip="Freehand's API calls go to this gateway, not to api.anthropic.com."><i class="i i-link"></i><span>${host}</span></span>` : "",
   };
 }
 export function fillTexts(html, api) {

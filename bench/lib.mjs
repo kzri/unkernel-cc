@@ -1,4 +1,4 @@
-// Shared pieces for the Node benchmarks: boot the same machine the page uses (src/vm.mjs) and drive Claude Code on a pty.
+// Shared pieces for the Node benchmarks: boot the same machine the page uses (src/vm.mjs) and drive Freehand on a pty.
 import { existsSync, readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
@@ -10,7 +10,7 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Screen text without styling. Spaces are sometimes drawn as cursor moves, so patterns should allow them to be missing.
 export const plain = (s) => s.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[()][0-9A-B]/g, "");
 
-// COLD=1 leaves the snapshot out, to measure a boot and a cold start of Claude Code.
+// COLD=1 leaves the snapshot out, to measure a boot and a cold start of Freehand.
 let cached = null;
 export async function loadParts() {
   const snapshot = root("build/snapshot.bin");
@@ -35,21 +35,30 @@ export async function boot(options = {}) {
   return { machine, calls, done, bootMs: performance.now() - t0 };
 }
 
-// Start Claude Code on a pty and return helpers to wait for screen text and to type.
-export async function startClaude(machine, { cols = 120, rows = 40 } = {}) {
+// What Freehand's input screen shows while it waits for a prompt.
+export const READY = /Ask\s*anything/;
+
+// Start Freehand on a pty and return helpers to wait for screen text and to type. (Freehand draws only what changed
+// on its screen, so text that was there before in the same place is not written again: wait for text that is new.)
+export async function startAgent(machine, { cols = 120, rows = 40 } = {}) {
   let text = "";
   let bytes = 0;
   let ended = false;
+  let drawn = performance.now(); // when something to see was last written (not only control sequences)
   const decoder = new TextDecoder();
   const t0 = performance.now();
-  const proc = await machine.spawn("claude", { cols, rows }, (b) => { bytes += b.length; text += plain(decoder.decode(b, { stream: true })); }, () => { ended = true; });
+  const proc = await machine.spawn("agent", { cols, rows }, (b) => { bytes += b.length; const t = plain(decoder.decode(b, { stream: true })); text += t; if (/\S/.test(t)) drawn = performance.now(); }, () => { ended = true; });
   const until = async (re, ms, from = 0) => {
     const t = performance.now();
     while (performance.now() - t < ms) { if (re.test(text.slice(from))) return performance.now() - t; if (ended) return NaN; await sleep(10); }
     return NaN;
   };
+  // Wait until nothing new has been drawn for `ms`; returns when the last of it was drawn.
+  const settled = async (ms = 600, limit = 120000) => { const t = performance.now(); while (performance.now() - drawn < ms && performance.now() - t < limit && !ended) await sleep(20); return drawn; };
+  // After a boot Freehand's launcher is still loading the Anthropic library for a while (scripts/freehand-launch.py).
+  const warmedUp = async () => { for (let i = 0; i < 240 && !(await machine.exec("test -e /tmp/unkernel-cc-warm && echo yes")); i++) await sleep(250); };
   return {
-    proc, until, t0,
+    proc, until, settled, warmedUp, t0,
     get text() { return text; }, get bytes() { return bytes; }, get ended() { return ended; },
     type: (s) => proc.write(s),
   };

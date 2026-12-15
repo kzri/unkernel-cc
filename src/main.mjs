@@ -1,8 +1,8 @@
-// unkernel-cc: Claude Code in a single HTML file. No server and no install; it opens straight from disk (file://).
-//   1. The page opens on a key screen. Behind it the embedded Linux is resumed (or boots) with Claude Code running.
-//   2. Once the key is accepted the key screen goes away: Claude Code on the left, the work folder (~/work) and a
+// unkernel-cc: Freehand in a single HTML file. No server and no install; it opens straight from disk (file://).
+//   1. The page opens on a key screen. Behind it the embedded Linux is resumed (or boots) with Freehand running.
+//   2. Once the key is accepted the key screen goes away: Freehand on the left, the work folder (~/work) and a
 //      shell on the right, a status bar below.
-// Linux runs in a Web Worker (machine.mjs, worker.mjs). The guest has no network; only Claude Code's API calls are
+// Linux runs in a Web Worker (machine.mjs, worker.mjs). The guest has no network; only Freehand's API calls are
 // forwarded, by bridge.mjs, to fetch(). The real key stays on this side and is never given to the guest.
 import { apiHost, isGateway } from "./api.mjs";
 import { FileIndex, sizeText } from "./files.mjs";
@@ -26,11 +26,10 @@ const json = (name) => (params.get(name) ? JSON.parse(params.get(name)) : undefi
 // Switches for tests and measurements (scripts/e2e.mjs sets them)
 const TEST = {
   mock: params.get("mock") === "1",          // answer API calls from a built-in mock instead of the network
-  settings: json("settings"),                // Claude Code settings to install
-  env: json("env") ?? {},                    // more environment variables for Claude Code
-  askTrust: params.get("trust") === "ask",   // show Claude Code's folder trust prompt every time, as it does by default
-  cold: params.get("start") === "cold",      // boot Linux and start Claude Code even if the build has a snapshot to resume
-  clockAhead: Number(params.get("clockAhead")) || 0, // seconds to set the guest's clock ahead, as if the build were that old
+  settings: json("settings"),                // more Freehand settings (its config.json)
+  env: json("env") ?? {},                    // more environment variables for Freehand
+  askTrust: params.get("trust") === "ask",   // let Freehand ask whether the work folder is trusted, as it does by default
+  cold: params.get("start") === "cold",      // boot Linux and start Freehand even if the build has a snapshot to resume
 };
 const INLINE = params.get("mode") === "inline";            // run Linux on the page thread instead of a Worker
 const ASSUME_KEY_OK = params.get("assumeKeyOk") === "1";   // for tests: accept the key without asking the API
@@ -49,7 +48,7 @@ const renderStatusSoon = () => { statusFrame ||= requestAnimationFrame(renderSta
 function renderStatus() {
   statusFrame = 0;
   const [state, text] = status.phase === "error" ? ["error", status.detail]
-    : status.phase === "ended" ? ["ended", "Claude Code exited"]
+    : status.phase === "ended" ? ["ended", "Freehand exited"]
     : status.phase !== "ready" ? ["starting", status.detail]
     : status.paused ? ["paused", "Paused while hidden"]
     : status.inflight ? ["working", "Waiting for the API"] : ["ready", "Ready"];
@@ -95,8 +94,8 @@ function setBoot(text, percent, state = "running") { // startup on the key scree
 // What is running, under the steps: the versions once the machine is there, and how long it took to be ready.
 function renderFacts() {
   const facts = [];
-  if (machine) facts.push(["sparkle", `Claude Code ${machine.info.claudeVersion}`], ["terminal", `Linux ${machine.info.kernelVersion}`]);
-  if (timeline.claudeReady) facts.push(["activity", `${machine?.info.start === "restored" ? "Resumed" : "Started"} in ${(timeline.claudeReady / 1000).toFixed(1)} s`]);
+  if (machine) facts.push(["sparkle", `Freehand ${machine.info.agentVersion}`], ["terminal", `Linux ${machine.info.kernelVersion}`]);
+  if (timeline.agentReady) facts.push(["activity", `${machine?.info.start === "restored" ? "Resumed" : "Started"} in ${(timeline.agentReady / 1000).toFixed(1)} s`]);
   $("boot-facts").replaceChildren(...facts.map(([shape, text]) => { const el = document.createElement("span"); el.append(icon(shape), text); return el; }));
 }
 const setLabel = (id, text) => { $(id).querySelector(".label").textContent = text; }; // a button with an icon: its words
@@ -107,7 +106,7 @@ function setPhase(phase, detail = "") {
 }
 
 // ---- The clipboard ----
-// Used for what a program in a terminal asks to copy (Claude Code, when text is selected with the mouse) and for
+// Used for what a program in a terminal asks to copy (Freehand, when text is selected with the mouse) and for
 // the Copy button of the file viewer. The outcome is always shown, so that nothing is copied unnoticed.
 async function copy(text) {
   let ok = false;
@@ -363,11 +362,11 @@ function dropZone(panel, hint, after = () => {}) {
   });
 }
 dropZone($("files-pane"), $("drop-hint"));
-// Dropped on Claude Code, the files' paths also go into the prompt, as a terminal does with a dropped file.
-dropZone($("claude-pane"), $("claude-drop"), (names) => {
-  if (!names.length || !claude) return;
-  claudeTerm.term.paste(names.map((name) => `${WORK}/${name}`.replace(/[^\w@%+=:,.\/-]/g, "\\$&")).join(" ") + " ");
-  claudeTerm.term.focus();
+// Dropped on Freehand, the files' paths also go into the prompt, as a terminal does with a dropped file.
+dropZone($("agent-pane"), $("agent-drop"), (names) => {
+  if (!names.length || !agent) return;
+  agentTerm.term.paste(names.map((name) => `${WORK}/${name}`.replace(/[^\w@%+=:,.\/-]/g, "\\$&")).join(" ") + " ");
+  agentTerm.term.focus();
 });
 let leaving = false;
 const leave = () => { leaving = true; location.reload(); }; // the page's own reloads: no question asked
@@ -383,55 +382,55 @@ $("wipe").addEventListener("click", async () => { // takes two presses, to guard
   leave();
 });
 
-// ---- Terminals: Claude Code on the left, a shell at the bottom right. Both are open from the start, under the key screen ----
+// ---- Terminals: Freehand on the left, a shell at the bottom right. Both are open from the start, under the key screen ----
 const onLink = (url) => { status.link = url; renderStatusSoon(); };
-const claudeTerm = createTerminal($("term"), {
+const agentTerm = createTerminal($("term"), {
   fontSize: 13, scrollback: 10000, onCopy: copy, onLink,
-  // Claude Code names the window after what it is doing, with a mark in front that moves while it works.
+  // A program may name the window after what it is doing, with a mark in front (Freehand does not).
   onTitle(title) {
     document.title = tabTitle(title);
     const topic = title.replace(/^[^\p{L}\p{N}]+/u, "").trim(); // without the mark
-    $("claude-title").textContent = topic && topic !== "Claude Code" ? topic : "";
+    $("agent-title").textContent = topic && topic !== "Freehand" ? topic : "";
   },
 });
 const shellTerm = createTerminal($("shell"), { fontSize: 12, onCopy: copy, onLink });
-const taps = { claude: null, shell: null };                  // for tests: receive the raw output
-const activity = { windowStart: 0, windowBytes: 0, busyAt: 0 }; // when Claude Code last printed more than a trickle
-let machine = null, claude = null, shell = null, restarting = false;
+const taps = { agent: null, shell: null };                  // for tests: receive the raw output
+const activity = { windowStart: 0, windowBytes: 0, busyAt: 0 }; // when Freehand last printed more than a trickle
+let machine = null, agent = null, shell = null, restarting = false;
 
-async function launchClaude() {
+async function launchAgent() {
   $("ended").hidden = true;
-  claudeTerm.term.reset();
+  agentTerm.term.reset();
   document.title = tabTitle("");
-  $("claude-title").textContent = "";
-  setPhase("starting", "Starting Claude Code");
-  $("starting").hidden = false; // until Claude Code draws something
+  $("agent-title").textContent = "";
+  setPhase("starting", "Starting Freehand");
+  $("starting").hidden = false; // until Freehand draws something
   let quiet = 0, announced = false, drawn = 0;
   const announce = () => {
     if (announced) return;
     announced = true;
     clearTimeout(quiet);
     $("starting").hidden = true;
-    timeline.claudeReady ??= performance.now();
+    timeline.agentReady ??= performance.now();
     setPhase("ready"); setBoot("Ready", 100, "done");
     renderFacts();
   };
-  claude = await machine.spawn("claude", { cols: claudeTerm.term.cols, rows: claudeTerm.term.rows }, (bytes) => {
+  agent = await machine.spawn("agent", { cols: agentTerm.term.cols, rows: agentTerm.term.rows }, (bytes) => {
     drawn += bytes.length;
-    claudeTerm.term.write(bytes);
-    taps.claude?.(bytes);
+    agentTerm.term.write(bytes);
+    taps.agent?.(bytes);
     const now = performance.now();
     if (now - activity.windowStart > 2000) { activity.windowStart = now; activity.windowBytes = 0; }
     if ((activity.windowBytes += bytes.length) > 256) activity.busyAt = now;
-    // Ready once the first screen has been drawn: a screenful of output, then a pause. (Claude Code first sends a few
-    // bytes to ask the terminal what it supports, and draws about 2 s later; that alone does not count.)
+    // Ready once the first screen has been drawn: a screenful of output, then a pause. (A program may first send a few
+    // bytes to ask the terminal what it supports; that alone does not count.)
     if (!announced && drawn >= 400) {
       $("starting").hidden = true;
       clearTimeout(quiet);
       quiet = setTimeout(announce, 350);
     }
   }, () => {
-    claude = null; status.paused = false;
+    agent = null; status.paused = false;
     clearTimeout(quiet);
     $("starting").hidden = true;
     if (restarting) return;
@@ -439,14 +438,14 @@ async function launchClaude() {
     $("ended").hidden = false;
     if ($("gate").hidden) $("again").focus();
   });
-  if (claude?.resumed) announce(); // taken over from the snapshot: it was at its input screen when that was made
+  if (agent?.resumed) announce(); // taken over from the snapshot: it was at its input screen when that was made
 }
-async function restartClaude() {
+async function restartAgent() {
   restarting = true;
-  if (claude) { const gone = new Promise((r) => { const t = setInterval(() => { if (!claude) { clearInterval(t); r(); } }, 30); }); claude.kill("CONT"); claude.kill(); await gone; }
+  if (agent) { const gone = new Promise((r) => { const t = setInterval(() => { if (!agent) { clearInterval(t); r(); } }, 30); }); agent.kill("CONT"); agent.kill(); await gone; }
   restarting = false;
-  await launchClaude();
-  claudeTerm.term.focus();
+  await launchAgent();
+  agentTerm.term.focus();
 }
 async function launchShell() { // when the shell exits (exit, Ctrl-D), open a new one
   shell = await machine.spawn("shell", { cols: shellTerm.term.cols, rows: shellTerm.term.rows }, (bytes) => { shellTerm.term.write(bytes); taps.shell?.(bytes); }, () => {
@@ -454,28 +453,28 @@ async function launchShell() { // when the shell exits (exit, Ctrl-D), open a ne
     setTimeout(launchShell, 300);
   });
 }
-claudeTerm.term.onData((data) => claude?.write(data));
-claudeTerm.term.onResize(({ cols, rows }) => claude?.resize(cols, rows));
+agentTerm.term.onData((data) => agent?.write(data));
+agentTerm.term.onResize(({ cols, rows }) => agent?.resize(cols, rows));
 shellTerm.term.onData((data) => shell?.write(data));
 shellTerm.term.onResize(({ cols, rows }) => shell?.resize(cols, rows));
-$("again").addEventListener("click", restartClaude);
-$("restart").addEventListener("click", restartClaude);
+$("again").addEventListener("click", restartAgent);
+$("restart").addEventListener("click", restartAgent);
 
-// While this tab is hidden and Claude Code is idle, pause it: then it uses no CPU at all.
+// While this tab is hidden and Freehand is idle, pause it: then it uses no CPU at all.
 // Nothing is paused while a request is in flight or output is still coming.
 let pauseTimer = 0;
 function pauseIfIdle() {
   pauseTimer = 0;
-  if (!document.hidden || !claude || status.paused || status.phase !== "ready") return;
+  if (!document.hidden || !agent || status.paused || status.phase !== "ready") return;
   if (status.inflight || performance.now() - activity.busyAt < 15000) { pauseTimer = setTimeout(pauseIfIdle, 5000); return; }
-  claude.kill("STOP");
+  agent.kill("STOP");
   status.paused = true;
   renderStatusSoon();
 }
 document.addEventListener("visibilitychange", () => {
   clearTimeout(pauseTimer); pauseTimer = 0;
   if (document.hidden) { if (PAUSE_AFTER > 0) pauseTimer = setTimeout(pauseIfIdle, PAUSE_AFTER); }
-  else if (status.paused) { claude?.kill("CONT"); status.paused = false; renderStatusSoon(); }
+  else if (status.paused) { agent?.kill("CONT"); status.paused = false; renderStatusSoon(); }
 });
 
 // ---- The dividers, and hiding the right column ----
@@ -491,10 +490,10 @@ document.addEventListener("visibilitychange", () => {
     if (save) savedLayout.set({ ...savedLayout.get(), sideHidden: !shown });
   };
   showSide(!layout.sideHidden, false);
-  $("side-toggle").addEventListener("click", () => { showSide(document.body.classList.contains("side-hidden"), true); claudeTerm.term.focus(); });
+  $("side-toggle").addEventListener("click", () => { showSide(document.body.classList.contains("side-hidden"), true); agentTerm.term.focus(); });
 }
 
-// ---- Start in the background: Linux, then Claude Code and the shell, while the user deals with the key ----
+// ---- Start in the background: Linux, then Freehand and the shell, while the user deals with the key ----
 setBoot("Unpacking…", 0);
 const started = (async () => {
   const early = window.__early?.worker ? window.__early : null; // the worker early.mjs started while the page was loading
@@ -509,10 +508,10 @@ const started = (async () => {
   const workerSource = INLINE ? null : $("worker-src")?.textContent;
   machine = await startMachine(parts, { files, test: TEST, onBridge, onFiles }, workerSource, INLINE ? null : early);
   timeline.machineReady = performance.now();
-  $("st-version").textContent = `Claude Code ${machine.info.claudeVersion} · Linux ${machine.info.kernelVersion}`;
+  $("st-version").textContent = `Freehand ${machine.info.agentVersion} · Linux ${machine.info.kernelVersion}`;
   renderFacts();
-  setBoot("Starting Claude Code…", 60);
-  await Promise.all([launchClaude(), launchShell()]);
+  setBoot("Starting Freehand…", 60);
+  await Promise.all([launchAgent(), launchShell()]);
   timeline.launched = performance.now();
 })();
 started.catch((err) => {
@@ -538,8 +537,8 @@ async function begin(key) {
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches) { $("gate").classList.add("leaving"); await sleep(320); } // fades (style.css)
     $("gate").hidden = true;
     $("gate").classList.remove("leaving");
-    claudeTerm.refit(); shellTerm.refit();
-    claudeTerm.term.focus();
+    agentTerm.refit(); shellTerm.refit();
+    agentTerm.term.focus();
   } catch (err) {
     message(`Could not start: ${err?.message ?? err}`, "warn");
   }
@@ -603,9 +602,9 @@ tooltips();
 // ---- ?selftest=<suite>: automated checks, run by scripts/e2e.mjs ----
 if (params.get("selftest")) {
   runSelftest(params.get("selftest"), {
-    $, params, sleep, started, begin, verify, status, timeline, bridgeLog, index, store, savedKey, taps, restartClaude,
-    terms: { claude: claudeTerm.term, shell: shellTerm.term },
-    get machine() { return machine; }, get claude() { return claude; }, get shell() { return shell; },
+    $, params, sleep, started, begin, verify, status, timeline, bridgeLog, index, store, savedKey, taps, restartAgent,
+    terms: { agent: agentTerm.term, shell: shellTerm.term },
+    get machine() { return machine; }, get agent() { return agent; }, get shell() { return shell; },
     get viewing() { return viewing; },
     upload, openFile, closeViewer, TEST, api: API,
   });

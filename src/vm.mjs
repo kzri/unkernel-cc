@@ -1,4 +1,4 @@
-// The Linux that runs Claude Code: boots from the embedded kernel, Alpine image and Claude Code disk,
+// The Linux that runs Freehand: boots from the embedded kernel, Alpine image and Freehand disk,
 // and sets up the bridge to the API (bridge.mjs). Works the same on the page thread, inside a Web Worker and under Node.
 import { createKernel, decodeSnapshot, encodeSnapshot, MemoryFs } from "unkernel"; // the web build in the browser, the Node build under Node
 import { apiBase, isGateway } from "./api.mjs";
@@ -13,8 +13,8 @@ export const WORK = "/home/user/work";
 
 // parts: { kernel, distro, disk, snapshot? }, each a Uint8Array. kernel and distro may be gzipped (the page embeds
 // them so). disk is an image in the format of lazy-disk.mjs and stays packed. snapshot (optional, see snapshot.mjs)
-// is a saved machine with Claude Code already started: when it belongs to this disk the machine is resumed from it
-// instead of booting, and the first spawn("claude") takes over the Claude Code that is already running. If it cannot
+// is a saved machine with Freehand already started: when it belongs to this disk the machine is resumed from it
+// instead of booting, and the first spawn("agent") takes over the Freehand that is already running. If it cannot
 // be used, the machine boots as it does without one. In place of the snapshot's bytes, parts.snapshot may be what
 // prepareSnapshot() made of them, or the promise of that.
 // (scripts/mkdisk.mjs passes a writable disk device as parts.disk instead, and calls snapshot() to make that file.)
@@ -23,11 +23,11 @@ export const WORK = "/home/user/work";
 //   onFiles:  called on every change with (puts, dels) = (what was written, paths that are gone). Saving is the caller's job.
 //   onBridge: called for every API call the bridge forwards (when the response starts, and again with done: true)
 // options.test holds switches for tests and measurements:
-//   { mock: use the mock API, settings: Claude Code settings (~/.claude/settings.json), env: extra environment variables,
-//     askTrust: show the folder trust prompt every time, memoryMiB, disk: LazyDisk options, kernel: more createKernel options,
-//     fetchImpl: a function to use instead of fetch() for API calls, cold: boot even if there is a snapshot,
-//     clockAhead: seconds to set the guest's clock ahead right after a restore, as if the build were that old }
-// Anything that changes how the guest or Claude Code is set up (settings, env, askTrust, memoryMiB, kernel, workOnDisk)
+//   { mock: use the mock API, settings: more Freehand settings (~/.freehand/config.json), env: extra environment variables,
+//     askTrust: let Freehand ask whether the work folder is trusted, memoryMiB, disk: LazyDisk options,
+//     kernel: more createKernel options, fetchImpl: a function to use instead of fetch() for API calls,
+//     cold: boot even if there is a snapshot }
+// Anything that changes how the guest or Freehand is set up (settings, env, askTrust, memoryMiB, kernel, workOnDisk)
 // also means a boot: the snapshot was taken with the defaults.
 export async function createMachine(parts, { onBridge = () => {}, onFiles = () => {}, log = () => {}, files = [], test = {} } = {}) {
   let key = ""; // the API key. The bridge puts it on requests; the guest never gets it.
@@ -72,7 +72,7 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
     snapshotState: () => distroState,
     snapshotSeal: () => ({ state: distroState, done: Promise.resolve() }),
   };
-  // The disk with Claude Code on it. It is inflated piece by piece as the guest reads it; writes go to an overlay in
+  // The disk with Freehand on it. It is inflated piece by piece as the guest reads it; writes go to an overlay in
   // memory, so reloading the page gives the original disk back.
   const diskImage = parts.disk instanceof Uint8Array ? parseImage(parts.disk) : null;
   const openDisk = () => (diskImage ? new LazyDisk(diskImage, { ...test.disk, identity: diskImage.buildId ? diskIdentity(diskImage.buildId) : null }) : parts.disk);
@@ -86,7 +86,7 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
 
   // ---- Resume the snapshot, or boot ----
   let vm = null, disk = null;
-  let warm = null; // after a restore: the Claude Code that is already running, until spawn() takes it over
+  let warm = null; // after a restore: the Freehand that is already running, until spawn() takes it over
   let note = "";   // why a snapshot was not used, if one was there
   const defaults = !(test.cold || test.settings || test.askTrust || test.memoryMiB || test.kernel || test.workOnDisk || Object.keys(test.env ?? {}).length);
   if (parts.snapshot && diskImage?.buildId && defaults) {
@@ -118,75 +118,41 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
     vm = await createKernel({ ...options(disk), memoryMiB: test.memoryMiB ?? MEMORY_MIB });
     // A program gets the same addresses every time it starts: unkernel boots the guest without address-space
     // randomisation (ASLR), because it finds the code it has already translated by address, and with ASLR every bash
-    // and git that Claude Code runs would be translated from nothing again. (Up to unkernel 0.3.0-261202 this page
+    // and git that the agent runs would be translated from nothing again. (Up to unkernel 0.3.0-261202 this page
     // turned it off itself; test/vm.test.mjs checks that it is still off.)
   }
-  // A restored Claude Code was "first started" when the snapshot was taken, and it acts on that date: a build older
-  // than an hour got a dialog after the first reply of every session (a notice meant for people who have used
-  // Claude Code for a while), which held back the next prompt. A machine that boots starts with a new config on
-  // every load, so give the restored one the same: started now. Claude Code watches the file and reads it again.
-  // (Done alongside the other steps below; a failure is not worth stopping for.)
-  const startedNow = !restored ? null : (async () => {
-    if (test.clockAhead) await vm.exec("sh", ["-c", `date -s @$(( $(date +%s) + ${Math.round(test.clockAhead)} ))`], { user: "root" });
-    await vm.exec("sh", ["-c", STARTED_NOW]);
-  })().catch((err) => console.warn(`unkernel-cc: could not set Claude Code's start date (${err?.message ?? err})`));
   const listener = await vm.spawn(...BRIDGE_LISTEN, { pty: false }); // (a restore ends the one that ran when the snapshot was taken)
   listener.stdout.cancel(); listener.stderr.cancel();
   if (test.workOnDisk) await vm.exec("mkdir", ["-p", WORK]);
-  // Skip the first-run screens (theme, notices, connectivity check, login). The connectivity check tries to reach
-  // api.anthropic.com directly, which always fails in a guest without a network, and Claude Code then exits.
-  // The same file marks the work folder as trusted. Claude Code asks "do you trust this folder?" on every start and
-  // keeps the answer here (projects[folder].hasTrustDialogAccepted); in this setup the file is reset on every reload,
-  // so it would ask every time. The work folder only holds what the user made and saved in this browser, so it is
-  // trusted up front. Open with ?trust=ask to get the prompt back.
-  const config = { hasCompletedOnboarding: true };
-  if (!test.askTrust) config.projects = { [WORK]: { hasTrustDialogAccepted: true } };
-  if (!restored) await vm.exec("sh", ["-c", `cat > ${CONFIG}`], { input: JSON.stringify(config) }); // a restored Claude Code has read it already
-  if (test.settings) await vm.exec("sh", ["-c", "mkdir -p /home/user/.claude && cat > /home/user/.claude/settings.json"], { input: JSON.stringify(test.settings) });
-  const kernelVersion = (await vm.exec("uname", ["-r"])).stdout.trim();
-  await startedNow;
-
-  const claudeEnv = {
-    ANTHROPIC_BASE_URL: BRIDGE_URL,          // point the API at the bridge
-    ANTHROPIC_AUTH_TOKEN: "set-in-the-page", // a placeholder; the bridge puts in the real key
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1",
-    // Claude Code runs commands in bash or zsh only; Alpine's own shell is BusyBox sh. scripts/mkdisk.mjs installs bash.
-    SHELL: "/bin/bash",
-    // Claude Code's JavaScript engine (JavaScriptCore, in Bun) on the guest's one emulated CPU. Measured 2026-12-07
-    // over 30 commands run in a row with the Bash tool (bench/tools.mjs), each timed from the request that is
-    // answered with the command to the request that carries its result:
-    // - No concurrent garbage collection. With one CPU the collector's thread only takes turns with the program,
-    //   and a collection dragged on for seconds: 7 of the 30 commands took over 2.5 s, one of them 8 s on a resumed
-    //   machine. Collecting in one go, none did.
-    // - Of the JIT, only the first tier (baseline). With it a command takes 1.0 s on average, without any JIT 1.6 s.
-    //   The optimising tiers cost more to compile, and for the emulator to translate, than they give back: with
-    //   them the first prompt is sent after 2.2 s instead of 1.5 s, and the 30 commands are no faster.
-    // Both together, on a resumed machine: 0.98 s a command (the longest 1.4 s), before 2.0 s (the longest 8.3 s).
-    // The price: the first prompt of a session is sent after 1.7 s instead of 1.5 s, a cold start takes 0.3 s
-    // longer, and Claude Code uses 50 to 100 MB more memory in a long session.
-    BUN_JSC_useDFGJIT: "0",
-    BUN_JSC_useConcurrentGC: "0",
-    // Turn off the timer with which Claude Code's runtime (Bun) asks for garbage collections: every second while the
-    // heap changes, which at an idle prompt ends in a full collection about every 12 s, each 0.5 to 1.5 s of emulated
-    // CPU. Collections still happen when enough has been allocated, and memory during a session is the same.
-    // Measured 2026-12-07 without the timer: input screen after 5.4 s instead of 6.6 s (cold start), a key echoed in
-    // 66 ms instead of 88, the first prompt sent after 1.5 s instead of 2.2 s, idle CPU a fifth of what it was.
-    BUN_GC_TIMER_DISABLE: "1",
-    ...test.env,
+  // Freehand's settings. It is sent to the bridge for the Anthropic API, with a key it looks up under a name that
+  // holds only a placeholder (the launcher sets it; the bridge puts in the real key). Without a network there is
+  // no catalogue of models to fetch. The terminal is dark, so it need not ask. And the work folder is trusted up
+  // front: Freehand asks "do you trust the files in this folder?" at the first start in a folder and keeps the
+  // answer in this file, which is new on every load, so it would ask every time; the folder only holds what the
+  // user made and saved in this browser. (Trust decides whether its AGENTS.md and skills are read. Open with
+  // ?trust=ask to be asked.)
+  const config = {
+    provider: "anthropic", api_base: BRIDGE_URL, api_key_env: KEY_ENV,
+    model_catalog_url: null, theme: "dark",
+    ...(test.askTrust ? {} : { projects: { [WORK]: "trusted" } }),
+    ...test.settings,
   };
+  if (!restored) await vm.exec("sh", ["-c", `mkdir -p ${CONFIG.replace(/\/[^/]*$/, "")} && cat > ${CONFIG}`], { input: JSON.stringify(config) }); // a restored Freehand has read it already
+  const kernelVersion = (await vm.exec("uname", ["-r"])).stdout.trim();
+  const agentEnv = { ...test.env };
 
   return {
     // start: "restored" when the machine was resumed from the snapshot, "booted" otherwise (note says why, if a snapshot was there)
-    info: { claudeVersion: diskImage?.claudeVersion ?? "", kernelVersion, start: restored ? "restored" : "booted", note },
+    info: { agentVersion: diskImage?.agentVersion ?? "", kernelVersion, start: restored ? "restored" : "booted", note },
     setKey(value) { key = value; },
 
-    // Start a program on a terminal: a login shell when kind is "shell", otherwise Claude Code. Both start in the work folder.
-    // Output goes to onOutput(bytes); onEnded() is called when it exits. The result says whether a running Claude Code
+    // Start a program on a terminal: a login shell when kind is "shell", otherwise Freehand. Both start in the work folder.
+    // Output goes to onOutput(bytes); onEnded() is called when it exits. The result says whether a running Freehand
     // was taken over (resumed) instead of a new one started.
     async spawn(kind, { cols, rows }, onOutput, onEnded) {
       let proc = null, resumed = false;
       if (kind !== "shell" && warm) {
-        // Take over the Claude Code that was running when the snapshot was taken. Its terminal is new, so first play
+        // Take over the Freehand that was running when the snapshot was taken. Its terminal is new, so first play
         // what it had written; if the size differs it is told and draws its screen again.
         const { session, prelude } = warm;
         warm = null;
@@ -195,16 +161,16 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
           onOutput(prelude);
           resumed = true;
         } catch (err) {
-          console.warn(`unkernel-cc: the running Claude Code could not be taken over (${err?.message ?? err}); starting it`);
+          console.warn(`unkernel-cc: the running Freehand could not be taken over (${err?.message ?? err}); starting it`);
         }
       }
       proc ??= kind === "shell"
         ? await vm.spawn(undefined, undefined, { cwd: WORK, cols, rows })
-        : await vm.spawn("claude", [], { cwd: WORK, cols, rows, env: claudeEnv });
+        : await vm.spawn(AGENT, [], { cwd: WORK, cols, rows, env: agentEnv });
       proc.output.pipeTo(new WritableStream({ write: onOutput })).catch(() => {});
       proc.ended.then(onEnded, onEnded);
       return {
-        resumed, // true: this is the Claude Code from the snapshot, already at its input screen
+        resumed, // true: this is the Freehand from the snapshot, already at its input screen
         write: (data) => { proc.write(data).catch(() => {}); },
         resize: (c, r) => proc.resize(c, r),
         kill: (signal) => proc.kill(signal), // e.g. "STOP" and "CONT" to pause and resume
@@ -230,39 +196,47 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
 
     stats: () => ({ disk: { ...disk.stats, chunks: disk.chunkCount } }),
 
-    // For scripts/mkdisk.mjs: start Claude Code, wait until it sits idle at its input screen, then save the machine
+    // For scripts/mkdisk.mjs: start Freehand, wait until it sits idle at its input screen, then save the machine
     // and stop it. Returns the snapshot container (snapshot.mjs). The machine cannot be used afterwards.
-    // settleMs: how long to let Claude Code run at its input screen first. It keeps working for a while after the
-    // screen is drawn (deferred startup work; and it only counts a start as healthy after 10 s, until when a restart
-    // falls back to its classic renderer). Whatever is finished here is not repeated in every session.
+    // settleMs: how long to let Freehand run at its input screen first. Its launcher loads the Anthropic library
+    // beside the start (12 s of the guest's CPU, see scripts/freehand-launch.py), and the snapshot waits for that:
+    // whatever is finished here is not repeated in every session.
     // progress(text) is called once a second while waiting.
-    async snapshot({ buildId, deflate, cols = 120, rows = 40, timeoutMs = 180_000, settleMs = 15_000, progress = () => {} }) {
+    async snapshot({ buildId, deflate, cols = 120, rows = 40, timeoutMs = 180_000, settleMs = 5_000, progress = () => {} }) {
       listener.kill?.(); // it would not survive the restore; a new one is started then
       const chunks = [];
       let bytes = 0, last = performance.now(), ended = false;
-      const proc = await vm.spawn("claude", [], { cwd: WORK, cols, rows, env: claudeEnv, detachable: true, detachTimeout: 24 * 3600 * 1000 });
+      const proc = await vm.spawn(AGENT, [], { cwd: WORK, cols, rows, env: agentEnv, detachable: true, detachTimeout: 24 * 3600 * 1000 });
       const decoder = new TextDecoder("latin1");
       proc.output.pipeTo(new WritableStream({ write(chunk) {
-        chunks.push(chunk.slice()); bytes += chunk.length; last = performance.now();
-        // There is no terminal here to answer Claude Code's question, so answer as xterm.js would.
-        if (decoder.decode(chunk).includes(DEVICE_ATTRIBUTES_QUERY)) proc.write(DEVICE_ATTRIBUTES_ANSWER).catch(() => {});
+        const text = decoder.decode(chunk);
+        chunks.push(chunk.slice()); bytes += chunk.length;
+        // Freehand refreshes its screen eight times a second, and with nothing new that is a few control sequences
+        // (cursor off and on). Only output with something to see in it counts as its last.
+        if (/\S/.test(text.replace(CONTROL_SEQUENCES, ""))) last = performance.now();
+        // There is no terminal here to answer a question about itself, so answer as xterm.js would.
+        if (text.includes(DEVICE_ATTRIBUTES_QUERY)) proc.write(DEVICE_ATTRIBUTES_ANSWER).catch(() => {});
       } })).catch(() => {});
       proc.ended.then(() => { ended = true; }, () => { ended = true; });
-      // The input screen is there once a screenful has been written and nothing has followed for a while.
+      // The input screen is there once a screenful has been written and nothing new has been drawn for a while.
       const start = performance.now();
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const waitFor = async (done, what) => {
         while (!(await done())) {
-          if (ended) throw new Error(`Claude Code exited before ${what}`);
-          if (performance.now() - start > timeoutMs) throw new Error(`Claude Code did not reach ${what} in time`);
+          const seen = () => `${bytes} bytes written, the last ${((performance.now() - last) / 1000).toFixed(1)} s ago, ending with ${JSON.stringify(new TextDecoder().decode(chunks.at(-1) ?? new Uint8Array(0)).slice(-200))}`;
+          if (ended) throw new Error(`Freehand exited before ${what} (${seen()})`);
+          if (performance.now() - start > timeoutMs) throw new Error(`Freehand did not reach ${what} in time (${seen()})`);
           await sleep(100);
         }
       };
       const quiet = () => bytes >= 1000 && performance.now() - last > 3000;
       await waitFor(quiet, "its input screen");
-      // Then let it settle: the time above, and until it has used next to no CPU for five seconds in a row.
+      // Then let it settle: until the launcher has loaded the Anthropic library, for the time above, and until it
+      // has used next to no CPU for five seconds in a row.
       const shown = performance.now();
-      const pid = (await vm.exec("pgrep", ["-x", "claude"])).stdout.trim().split("\n")[0];
+      await waitFor(async () => (await vm.exec("test", ["-e", WARM_MARK])).exitCode === 0, "the end of its warm-up");
+      const pid = (await vm.exec("sh", ["-c", `for d in /proc/[0-9]*; do [ "$(cat $d/comm 2>/dev/null)" = ${AGENT} ] && echo \${d#/proc/}; done`])).stdout.trim().split("\n")[0]; // (BusyBox's pgrep -x does not go by this name)
+      if (!pid) throw new Error(`no process named ${AGENT} in the guest`);
       const cpuSeconds = async () => { // user + system time of the process so far
         const fields = (await vm.exec("cat", [`/proc/${pid}/stat`])).stdout.split(") ").pop().split(" ");
         return (Number(fields[11]) + Number(fields[12])) / 100;
@@ -273,7 +247,7 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
         if (!samples.length || now - samples.at(-1)[0] >= 1000) samples.push([now, await cpuSeconds()]);
         const before = samples.findLast(([t]) => now - t >= 5000);
         if (samples.at(-1)[0] === now) progress(`at its input screen for ${((now - shown) / 1000).toFixed(0)} s: ${samples.at(-1)[1].toFixed(2)} s of CPU so far${before ? ` (${(samples.at(-1)[1] - before[1]).toFixed(2)} s in the last 5 s)` : ""}, last output ${((now - last) / 1000).toFixed(1)} s ago`);
-        return now - shown >= settleMs && !!before && samples.at(-1)[1] - before[1] < 0.25 && quiet();
+        return now - shown >= settleMs && !!before && samples.at(-1)[1] - before[1] < 0.4 && quiet();
       }, "an idle state");
       let saved = null;
       for (let attempt = 0; !saved; attempt++) { // refused while a request to the work folder is in flight: try again
@@ -305,8 +279,13 @@ const inflated = async (part) => { const bytes = await part; return bytes[0] ===
 
 // The guest's memory. A snapshot fixes it: the page resumes with what the snapshot was taken with.
 const MEMORY_MIB = 2048;
-// Claude Code's own config file, and a command that sets the date it was first started to now (see the restore above).
-const CONFIG = "/home/user/.claude.json";
-const STARTED_NOW = `sed -i 's/"firstStartTime": *"[^"]*"/"firstStartTime": "'"$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"'"/' ${CONFIG}`;
-// How the Claude Code disk of one build is named in a snapshot (LazyDisk.snapshotState, and the build's disk device).
+// The command that starts Freehand (the launcher that scripts/mkdisk.mjs installs from scripts/freehand-launch.py),
+// its settings file, the environment variable under which it looks up its key (set by the launcher, to a
+// placeholder) and the file with which the launcher says that its warm-up is over.
+const AGENT = "freehand";
+const CONTROL_SEQUENCES = /\x1b\[[0-9;?<=>]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][0-9A-B]|\x1b[=>78]/g; // in terminal output: CSI, OSC, character sets, keypad and cursor saves
+const CONFIG = "/home/user/.freehand/config.json";
+const KEY_ENV = "UNKERNEL_CC_KEY";
+const WARM_MARK = "/tmp/unkernel-cc-warm";
+// How the Freehand disk of one build is named in a snapshot (LazyDisk.snapshotState, and the build's disk device).
 export const diskIdentity = (buildId) => `unkernel-cc:disk:${buildId}`;

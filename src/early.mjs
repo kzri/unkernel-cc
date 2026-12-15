@@ -1,5 +1,5 @@
 // Runs while the browser is still reading the rest of this file. scripts/build.mjs puts it, as a plain script, after
-// the kernel, the Alpine image and the snapshot and before the Claude Code disk, which is two thirds of the file.
+// the kernel, the Alpine image and the snapshot and before the Freehand disk, which is half of the file.
 // It starts the worker and hands it those three parts, so that the saved machine is being unpacked (0.4 s of work)
 // while the disk is still coming in. main.mjs carries on from window.__early.
 //

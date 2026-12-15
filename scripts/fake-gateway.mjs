@@ -27,7 +27,7 @@ export async function startGateway({ key = "sk-test-gateway", prefix = "/gw", po
         authorization: authorization.split(" ")[0] || null,   // the scheme only
         accepted: authorization === `Bearer ${key}`,
         xApiKey: "x-api-key" in req.headers,                   // Anthropic's own header for a key: a gateway should not get it
-        browserHeader: "anthropic-dangerous-direct-browser-access" in req.headers, // Claude Code sends it; the page's own calls should not
+        browserHeader: "anthropic-dangerous-direct-browser-access" in req.headers, // for a call straight from a browser to Anthropic: a gateway should not get it
         version: req.headers["anthropic-version"] ?? null,
       };
       seen.push(entry);

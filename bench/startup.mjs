@@ -1,9 +1,9 @@
-// Where does the time go between spawning Claude Code and its input screen? Looks at disk reads and at the terminal path.
+// Where does the time go between spawning Freehand and its input screen? Looks at disk reads and at the terminal path.
 //   node --experimental-wasm-jspi bench/startup.mjs ['{"workOnDisk":true}']
-import { boot, median, sleep, startClaude } from "./lib.mjs";
+import { boot, median, READY, sleep, startAgent } from "./lib.mjs";
 
 const extra = JSON.parse(process.argv[2] ?? "{}");
-const { machine, bootMs } = await boot({ test: { cold: true, ...extra } }); // a boot, not the snapshot: this is about starting Claude Code
+const { machine, bootMs } = await boot({ test: { cold: true, ...extra } }); // a boot, not the snapshot: this is about starting Freehand
 const snap = () => { const d = machine.stats().disk; return { reads: d.reads, chunks: d.chunksInflated, MB: +(d.bytesInflated / 1048576).toFixed(1), waits: d.waits, of: d.chunks }; };
 console.log(`boot ${bootMs.toFixed(0)} ms; disk so far`, snap());
 
@@ -19,8 +19,8 @@ shell.kill();
 
 for (const label of ["first start", "second start (guest file cache warm)"]) {
   const before = snap();
-  const c = await startClaude(machine);
-  const toInput = await c.until(/auto\s*mode\s*on/, 120000);
+  const c = await startAgent(machine);
+  const toInput = await c.until(READY, 120000);
   const after = snap();
   console.log(`${label}: to input ${(toInput / 1000).toFixed(2)} s; inflated ${after.chunks - before.chunks} chunks (${(after.MB - before.MB).toFixed(1)} MB), ${after.waits - before.waits} reads had to wait`);
   await sleep(1500);

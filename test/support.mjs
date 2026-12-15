@@ -1,5 +1,5 @@
 // Shared by the tests that boot a real machine under Node: the parts createMachine() needs, with a small empty disk
-// in place of the 185 MB Claude Code disk (so these tests run without `npm run disk`).
+// in place of the 45 MB Freehand disk (so these tests run without `npm run disk`).
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { bundledBoot, decodeKwsparse, fetchDistro, gunzipIfNeeded } from "unkernel";
@@ -14,7 +14,7 @@ export async function testParts() {
   // The empty data disk that ships inside the kernel, repacked in our disk format.
   const template = decodeKwsparse(await gunzipIfNeeded(bundledBoot(await WebAssembly.compile(kernel)).datadisk));
   const blocks = template.indices.map((number, i) => [number, template.block(i)]);
-  const disk = await buildImage({ size: template.size, blockSize: template.blockSize, blocks, meta: { claudeVersion: "0.0.0-test" } });
+  const disk = await buildImage({ size: template.size, blockSize: template.blockSize, blocks, meta: { agentVersion: "0.0.0-test" } });
   const distro = new Uint8Array(readFileSync(await fetchDistro("alpine"))); // downloaded once (4 MB), then cached by unkernel
   return (parts = { kernel, distro, disk });
 }
