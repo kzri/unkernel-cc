@@ -249,6 +249,9 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
         if (samples.at(-1)[0] === now) progress(`at its input screen for ${((now - shown) / 1000).toFixed(0)} s: ${samples.at(-1)[1].toFixed(2)} s of CPU so far${before ? ` (${(samples.at(-1)[1] - before[1]).toFixed(2)} s in the last 5 s)` : ""}, last output ${((now - last) / 1000).toFixed(1)} s ago`);
         return now - shown >= settleMs && !!before && samples.at(-1)[1] - before[1] < 0.4 && quiet();
       }, "an idle state");
+      // Memory that was freed keeps what was in it, and the snapshot would hold that too (8 MB, 2 MB packed).
+      // So the free memory is used once for a file of zeros that is removed again: what is free is empty then.
+      await vm.exec("sh", ["-c", ZERO_FREE_MEMORY], { user: "root" });
       let saved = null;
       for (let attempt = 0; !saved; attempt++) { // refused while a request to the work folder is in flight: try again
         try { saved = await vm.snapshot({ stop: true }); } catch (err) { if (attempt >= 5) throw err; await new Promise((r) => setTimeout(r, 500)); }
@@ -287,5 +290,12 @@ const CONTROL_SEQUENCES = /\x1b\[[0-9;?<=>]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x
 const CONFIG = "/home/user/.freehand/config.json";
 const KEY_ENV = "UNKERNEL_CC_KEY";
 const WARM_MARK = "/tmp/unkernel-cc-warm";
+// Fills all but 32 MB of the guest's free memory with zeros (a file in memory), and frees it again.
+const ZERO_FREE_MEMORY = `sync; echo 3 > /proc/sys/vm/drop_caches
+free=$(awk '/^MemFree/ { print int($2 / 1024) }' /proc/meminfo)
+[ "$free" -gt 64 ] || exit 0
+mkdir -p /tmp/zero && mount -t tmpfs -o size=$((free - 32))m none /tmp/zero || exit 0
+dd if=/dev/zero of=/tmp/zero/fill bs=1M 2>/dev/null
+umount /tmp/zero; rmdir /tmp/zero`;
 // How the Freehand disk of one build is named in a snapshot (LazyDisk.snapshotState, and the build's disk device).
 export const diskIdentity = (buildId) => `unkernel-cc:disk:${buildId}`;

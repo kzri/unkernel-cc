@@ -105,6 +105,7 @@ test("the built snapshot is resumed: Freehand is there at once and takes input",
   // What the launcher did before the machine was saved (scripts/freehand-launch.py). A step that is missing here
   // was left out because it no longer fits the Freehand or prompt_toolkit that is installed.
   assert.equal(await machine.exec("cat /tmp/unkernel-cc-warm"), "redraws mouse keys lookups libraries reply");
+  assert.equal(await machine.exec("test -e /tmp/zero || echo gone; grep MemFree /proc/meminfo | awk '{ print ($2 > 1700000) }'"), "gone\n1", "the file of zeros that emptied the free memory is gone, and the memory is free");
   // The snapshot holds one Freehand. Once that has exited, the next one is started.
   agent.kill();
   assert.ok(await eventually(() => ended), "it exits when asked");
