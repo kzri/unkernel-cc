@@ -16,12 +16,72 @@ def warm():
     try:
         import anthropic  # noqa: F401
         import anthropic.types  # noqa: F401
+        if os.environ.get("UNKERNEL_CC_REHEARSE", "1") != "0":
+            rehearse(anthropic)
     except Exception:
         pass
     try:
         open("/tmp/unkernel-cc-warm", "w").close()
     except OSError:
         pass
+
+
+def rehearse(anthropic):
+    # The library builds the checks for each kind of event when the first one arrives, which made the first reply
+    # of a session over a second slower than the later ones. So one reply is read ahead of time, the way Freehand
+    # reads them, from a server in this process that sends one of every kind: thinking, text and a tool call.
+    # Nothing leaves the guest, and Freehand does not see any of it. UNKERNEL_CC_REHEARSE=0 leaves this out.
+    import json
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    message = {"id": "msg_rehearsal", "type": "message", "role": "assistant", "model": "claude-opus-5-5", "content": [],
+               "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}}
+    events = [
+        {"type": "message_start", "message": message},
+        {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": "", "signature": ""}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "**Plan**\n\nA step."}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "c2lnbg=="}},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}},
+        {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "A line.\n\n"}},
+        {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "Another."}},
+        {"type": "content_block_stop", "index": 1},
+        {"type": "content_block_start", "index": 2, "content_block": {"type": "tool_use", "id": "toolu_rehearsal", "name": "bash", "input": {}}},
+        {"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": "{\"command\": \"true\"}"}},
+        {"type": "content_block_stop", "index": 2},
+        {"type": "message_delta", "delta": {"stop_reason": "tool_use", "stop_sequence": None}, "usage": {"output_tokens": 9}},
+        {"type": "message_stop"},
+    ]
+    body = "".join("event: %s\ndata: %s\n\n" % (e["type"], json.dumps(e)) for e in events).encode()
+
+    class Reply(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("content-length") or 0))
+            self.send_response(200)
+            self.send_header("content-type", "text/event-stream")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Reply)
+    threading.Thread(target=server.handle_request, name="rehearsal", daemon=True).start()
+    try:
+        client = anthropic.Anthropic(
+            api_key="rehearsal", base_url="http://127.0.0.1:%d" % server.server_port, max_retries=0, timeout=20,
+            http_client=anthropic.DefaultHttpxClient(mounts={"all://127.0.0.1": None}))
+        tools = [{"name": "bash", "description": "Run a command.",
+                  "input_schema": {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}}]
+        with client.beta.messages.stream(model="claude-opus-5-5", max_tokens=64, tools=tools,
+                                         messages=[{"role": "user", "content": "rehearsal"}]) as stream:
+            for _ in stream:
+                pass
+            stream.get_final_message()
+        client.close()
+    finally:
+        server.server_close()
 
 
 def calm():

@@ -34,6 +34,8 @@ for (let run = 0; run < Number(runs); run++) {
     m[`lagMs${round}`] = done.length > nd ? (await c.settled()) - done[nd].at : NaN;  // the screen went on changing this long after the last byte was passed on
     await sleep(1500);
   }
+  // The same key echo with two replies on the screen: Freehand draws its whole screen for every key
+  { const full = []; for (const ch of "QWXYZ") { const from = c.text.length; const t = performance.now(); c.type(ch); const d = await c.until(new RegExp(ch), 5000, from); full.push(d); void t; await sleep(300); } m.keyEchoFullMs = median(full); for (let i = 0; i < 6; i++) c.type("\x7f"); await sleep(500); }
   m.outputKB = c.bytes / 1024;
   c.proc.kill();
   results.push(m);
