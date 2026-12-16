@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { bundledBoot, createImageFromKwsparse, createKernel, directBackend, fetchDistro, openDisk } from "unkernel";
 import { buildImage } from "../src/lazy-disk.mjs";
+import { staleBlocks } from "./ext4.mjs";
 import { createMachine, diskIdentity } from "../src/vm.mjs";
 
 const VERSION = process.env.FREEHAND_VERSION || "0.1.5"; // the tested version. Its settings (src/vm.mjs) may not fit other versions
@@ -81,6 +82,14 @@ const zero = Buffer.alloc(BLOCK);
     for (let p = 0; p + BLOCK <= n; p += BLOCK) if (buffer.compare(zero, 0, BLOCK, p, p + BLOCK) !== 0) blocks.set((off + p) / BLOCK, Uint8Array.prototype.slice.call(buffer, p, p + BLOCK));
   }
   closeSync(fd);
+}
+
+// What the install deleted again (downloads, pip) and the journal's log still have their content on the disk:
+// leave those blocks out (scripts/ext4.mjs). TRIM=0 keeps them.
+if (process.env.TRIM !== "0") {
+  const { stale, reason } = staleBlocks((number) => blocks.get(number));
+  for (const number of stale) blocks.delete(number);
+  console.log(reason ? `build/install.img: every block is kept (${reason})` : `build/install.img: ${(stale.length * BLOCK / 1e6).toFixed(1)} MB in blocks that are no longer in use are left out, ${(blocks.size * BLOCK / 1e6).toFixed(1)} MB stay`);
 }
 
 // ---- 2. Put the launcher in place, start Freehand as the page does, and save the machine ----
