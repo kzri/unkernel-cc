@@ -1,13 +1,14 @@
 // Measures one Freehand session on the machine the page uses, with the mock API (no key, no network).
 //   node --experimental-wasm-jspi bench/session.mjs [label] ['{"ENV":"value"}'] [runs]
-// Reports, per run: boot (or resuming the snapshot), time to the input screen, key echo, Enter to the request, how
+// Reports, per run: boot (or resuming the snapshot), time to the input screen, key echo (the first key, keys typed
+// for the first time, keys typed quickly, twelve Japanese characters at once), Enter to the request, how
 // long a streamed reply took to arrive (the mock sends it in 7.5 s; more means Freehand read it more slowly) and how
 // long the screen went on changing after its last byte. COLD=1 leaves the snapshot out.
 import { boot, median, READY, sleep, startAgent } from "./lib.mjs";
 
 const [label = "baseline", envJson = "{}", runs = "2", testJson = "{}"] = process.argv.slice(2);
 const env = JSON.parse(envJson);
-const extra = JSON.parse(testJson); // more machine test options, e.g. {"batchMs":50}
+const extra = JSON.parse(testJson); // more machine test options, e.g. {"memoryMiB":1024}
 const results = [];
 let started = "";
 for (let run = 0; run < Number(runs); run++) {
@@ -18,11 +19,14 @@ for (let run = 0; run < Number(runs); run++) {
   m.toInput = (await c.until(READY, 120000)) + 0;                 // spawn -> input screen
   m.warmUp = performance.now(); await c.warmedUp(); m.warmUp = performance.now() - m.warmUp; // (a boot only) the launcher's warm-up
   await sleep(2500);                                                            // let startup work settle
+  { const from = c.text.length; c.type("h"); m.firstKeyMs = await c.until(/h/, 5000, from); await sleep(500); c.type("\x7f"); await sleep(500); } // the first key of the session
   const echo = [];
   for (const ch of "qwxyz") { const from = c.text.length; const t = performance.now(); c.type(ch); const d = await c.until(new RegExp(ch), 5000, from); echo.push(d); await sleep(300); }
   m.keyEchoMs = median(echo);
   // Typed quickly, a key every 70 ms: the longest any of the keys took to appear
   { const from = c.text.length, typed = []; for (const ch of "QWXZJKVBNM") { typed.push([ch, performance.now()]); c.type(ch); await sleep(70); } await sleep(1200); m.burstEchoMs = Math.max(...typed.map(([ch, at]) => c.writtenAt(new RegExp(ch), from) - at)); for (let i = 0; i < 12; i++) c.type("\x7f"); await sleep(800); }
+  // Text in a script with many characters, as an input method sends it: twelve at once, none typed before
+  { const from = c.text.length; c.type("日本語の入力を試します。"); m.textEchoMs = await c.until(/。/, 5000, from); await sleep(500); for (let i = 0; i < 12; i++) c.type("\x7f"); await sleep(800); }
   for (const round of [1, 2]) {
     const n = calls.length; const nd = done.length;
     c.type(round === 1 ? " say pong" : "say pong again"); await sleep(300);

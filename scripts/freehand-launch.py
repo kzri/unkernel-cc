@@ -11,6 +11,8 @@ os.environ.setdefault("UNKERNEL_CC_KEY", "set-in-the-page")
 
 
 screen_set_up = threading.Event()  # Freehand has started and is about to draw its screen
+applications = []  # what Freehand has made of prompt_toolkit's Application: its screen, and each of its dialogs
+prepared = []  # what of the below took effect, in a word each; written to the file that ends the warm-up
 
 
 def warm():
@@ -20,15 +22,20 @@ def warm():
     # Freehand's screen is there: beside the start, the two took turns on the guest's one CPU and the screen came
     # after 6 s instead of 3.5 s (which is what Restart in the page, or a page without a saved machine, waits for).
     screen_set_up.wait(30)
+    if os.environ.get("UNKERNEL_CC_KEYS") != "0":
+        keys_looked_up()
     try:
         import anthropic  # noqa: F401
         import anthropic.types  # noqa: F401
+        prepared.append("libraries")
         if os.environ.get("UNKERNEL_CC_REHEARSE", "1") != "0":
             rehearse(anthropic)
+            prepared.append("reply")
     except Exception:
         pass
     try:
-        open("/tmp/unkernel-cc-warm", "w").close()
+        with open("/tmp/unkernel-cc-warm", "w") as mark:
+            mark.write(" ".join(prepared) + "\n")
     except OSError:
         pass
 
@@ -113,6 +120,7 @@ def calm():
         setup, invalidate = Application.__init__, Application.invalidate
 
         def patient(self, *args, **options):
+            applications.append(self)
             screen_set_up.set()
             given = options.get("refresh_interval")
             if refresh and given is not None and given < refresh:
@@ -126,10 +134,13 @@ def calm():
         Application.__init__ = patient
         if redraw:
             Application.invalidate = unhurried
+        prepared.append("redraws")
     except Exception:
         pass
     if os.environ.get("UNKERNEL_CC_MOTION") != "1":
         still()
+    if os.environ.get("UNKERNEL_CC_KEYS") != "0":
+        indexed()
 
 
 def still():
@@ -148,6 +159,126 @@ def still():
 
         Vt100_Output.enable_mouse_support = enable_mouse_support
         Vt100_Output.disable_mouse_support = disable_mouse_support
+        prepared.append("mouse")
+    except Exception:
+        pass
+
+
+def indexed():
+    # prompt_toolkit finds what a key is bound to by going through every binding there is (some six hundred), and
+    # keeps the answer for that key. So a key costs 20 ms more the first time it is typed, and text in a script
+    # with many characters pays that again and again. Here the bindings are first sorted by the key they start
+    # with, and only those that can match are gone through; the answer is the same. Both ways are tried on a set
+    # of bindings first, and prompt_toolkit's own is kept if they differ (a later version may work another way).
+    # UNKERNEL_CC_KEYS=0 leaves prompt_toolkit's own.
+    try:
+        from prompt_toolkit.key_binding.key_bindings import KeyBindings
+        from prompt_toolkit.keys import Keys
+
+        own_for, own_starting = KeyBindings.get_bindings_for_keys, KeyBindings.get_bindings_starting_with_keys
+        any_key = Keys.Any
+
+        def starting_with(self, first):
+            # The bindings that begin with this key or with "any key", in the order they were added
+            made = self.__dict__.get("_unkernel_cc_by_first")
+            state = (self._version, len(self.bindings))
+            if made is None or made[0] != state:
+                named, anything = {}, []
+                for at, binding in enumerate(self.bindings):
+                    if binding.keys:
+                        (anything if binding.keys[0] == any_key else named.setdefault(binding.keys[0], [])).append((at, binding))
+                made = self._unkernel_cc_by_first = (state, named, anything)
+            named, anything = made[1].get(first, ()), made[2]
+            return [binding for _, binding in (sorted([*named, *anything]) if named and anything else named or anything)]
+
+        def get_bindings_for_keys(self, keys):
+            if not keys:
+                return own_for(self, keys)
+
+            def get():
+                result = []
+                for binding in starting_with(self, keys[0]):
+                    if len(keys) == len(binding.keys):
+                        wild = 0
+                        for mine, typed in zip(binding.keys, keys):
+                            if mine == any_key:
+                                wild += 1
+                            elif mine != typed:
+                                break
+                        else:
+                            result.append((wild, binding))
+                result.sort(key=lambda item: -item[0])  # as there: those with more "any key" in them last
+                return [binding for _, binding in result]
+
+            return self._get_bindings_for_keys_cache.get(keys, get)
+
+        def get_bindings_starting_with_keys(self, keys):
+            if not keys:
+                return own_starting(self, keys)
+
+            def get():
+                return [binding for binding in starting_with(self, keys[0]) if len(keys) < len(binding.keys)
+                        and all(mine == typed or mine == any_key for mine, typed in zip(binding.keys, keys))]
+
+            return self._get_bindings_starting_with_keys_cache.get(keys, get)
+
+        def answers(for_keys, starting):
+            made = KeyBindings()
+            bound = [("a",), ("b",), ("a", "b"), (any_key,), ("escape", any_key), ("c-x", "c-e"), ("a",), (any_key, "b"),
+                     ("c-x", any_key, "a"), (any_key, any_key), ("escape", "a"), ("b", "a", "c"), ("c-x",), ("escape",)]
+            for number, keys in enumerate(bound):
+                made.add(*keys)(lambda event, number=number: number)
+            asked = [(), ("a",), ("b",), ("z",), ("escape",), ("c-x",), ("a", "b"), ("z", "b"), ("escape", "a"),
+                     ("escape", "z"), ("c-x", "c-e"), ("c-x", "z"), ("c-x", "z", "a"), ("b", "a"), ("b", "a", "c"), ("z", "z", "z")]
+            first = [[binding.handler(None) for binding in method(made, keys)] for keys in asked for method in (for_keys, starting)]
+            made.add("z")(lambda event: -1)  # a change has to be seen
+            return first + [[binding.handler(None) for binding in method(made, keys)] for keys in asked for method in (for_keys, starting)]
+
+        if answers(get_bindings_for_keys, get_bindings_starting_with_keys) == answers(own_for, own_starting):
+            KeyBindings.get_bindings_for_keys = get_bindings_for_keys
+            KeyBindings.get_bindings_starting_with_keys = get_bindings_starting_with_keys
+            prepared.append("keys")
+    except Exception:
+        pass
+
+
+def keys_looked_up():
+    # The first key that is typed has prompt_toolkit put its bindings together (0.1 s), and each key is looked up
+    # when it is first typed. Both are done here, ahead of the typing: the keys of a keyboard are looked up, on
+    # Freehand's own thread and a few at a time, so that typing meanwhile is not held up. Nothing is typed by this.
+    app = loop = None
+    for _ in range(100):  # Freehand's screen was about to be set up when this began: wait until it runs
+        app = next((made for made in reversed(applications) if getattr(made, "is_running", False)), None)
+        loop = getattr(app, "loop", None)
+        if loop is not None:
+            break
+        time.sleep(0.2)
+    else:
+        return
+    try:
+        from prompt_toolkit.keys import Keys
+        left = [(chr(code),) for code in range(32, 127)] + [(key,) for key in Keys]
+    except Exception:
+        return
+    done = threading.Event()
+
+    def some():
+        try:
+            bindings = app.key_processor._bindings
+            for _ in range(6):
+                if not left:
+                    prepared.append("lookups")
+                    return done.set()
+                keys = left.pop()
+                bindings.get_bindings_for_keys(keys)
+                bindings.get_bindings_starting_with_keys(keys)
+            loop.call_later(0.01, some)
+        except Exception:
+            done.set()
+
+    try:
+        loop.call_soon_threadsafe(some)
+        done.wait(60)
     except Exception:
         pass
 

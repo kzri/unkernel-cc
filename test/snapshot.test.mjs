@@ -102,6 +102,9 @@ test("the built snapshot is resumed: Freehand is there at once and takes input",
   assert.equal(await machine.exec("pwd"), "/home/user/work");
   assert.equal(await machine.exec("id -un", { user: "root" }), "root");
   assert.equal(await machine.exec("cat /proc/sys/kernel/randomize_va_space"), "0", "the snapshot carries the kernel settings made at boot");
+  // What the launcher did before the machine was saved (scripts/freehand-launch.py). A step that is missing here
+  // was left out because it no longer fits the Freehand or prompt_toolkit that is installed.
+  assert.equal(await machine.exec("cat /tmp/unkernel-cc-warm"), "redraws mouse keys lookups libraries reply");
   // The snapshot holds one Freehand. Once that has exited, the next one is started.
   agent.kill();
   assert.ok(await eventually(() => ended), "it exits when asked");
