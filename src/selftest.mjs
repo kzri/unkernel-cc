@@ -250,6 +250,7 @@ export async function runSelftest(suite, app) {
       await write("agent", "\x1b]0;\u2733 Freehand\x07"); await sleep(100);
       check("the plain name is not repeated there", $("agent-title").textContent === "" && document.title === "\u2733 Freehand · unkernel-cc", `${$("agent-title").textContent}|${document.title}`);
       check("the terminals let Option (Shift elsewhere) select text while a program tracks the mouse", app.terms.agent.options.macOptionClickForcesSelection === true);
+      check("Freehand is told of the mouse moving only while a button is held", app.terms.agent.modes.mouseTrackingMode === "drag", app.terms.agent.modes.mouseTrackingMode);
       // A file dropped on Freehand: uploaded, and its path put into the prompt
       const dropped = new DataTransfer();
       dropped.items.add(new File(["dropped\n"], "drop me.txt"));

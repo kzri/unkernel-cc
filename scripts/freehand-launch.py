@@ -3,6 +3,7 @@
 import os
 import sys
 import threading
+import time
 
 # Freehand looks up its API key under the name its config gives (api_key_env). The guest never has the key: this is
 # a placeholder, and the page's bridge puts the real key on each request.
@@ -127,6 +128,28 @@ def calm():
             Application.invalidate = unhurried
     except Exception:
         pass
+    if os.environ.get("UNKERNEL_CC_MOTION") != "1":
+        still()
+
+
+def still():
+    # prompt_toolkit asks the terminal to report every movement of the mouse, and draws the screen again for each
+    # report: with the mouse moving over Freehand, 40% of the guest's CPU. Neither it nor Freehand does anything
+    # with a movement unless a button is held (which selects text), so only those are asked for: mode 1002 in place
+    # of 1003. Clicks and the wheel are reported as before. UNKERNEL_CC_MOTION=1 leaves prompt_toolkit's own.
+    try:
+        from prompt_toolkit.output.vt100 import Vt100_Output
+
+        def enable_mouse_support(self):
+            self.write_raw("\x1b[?1000h\x1b[?1002h\x1b[?1015h\x1b[?1006h")
+
+        def disable_mouse_support(self):
+            self.write_raw("\x1b[?1000l\x1b[?1015l\x1b[?1006l\x1b[?1002l")
+
+        Vt100_Output.enable_mouse_support = enable_mouse_support
+        Vt100_Output.disable_mouse_support = disable_mouse_support
+    except Exception:
+        pass
 
 
 if len(sys.argv) == 1:  # an interactive session; `freehand --version` and the like need neither
@@ -143,7 +166,6 @@ def profiled(run):
     if not path:
         return run()
     import json
-    import time
 
     counts = {}  # thread name -> {"samples": n, "own": {function: n}, "with": {function: n}}
     stop = threading.Event()
