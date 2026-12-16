@@ -15,7 +15,7 @@ Unofficial; not affiliated with Microsoft or Anthropic. You need your own Anthro
 ```sh
 npm install
 npm run disk     # build a disk with Python, Freehand, bash and git on it, and save the started machine (about 3 minutes; needs a network)
-npm run build    # write dist/unkernel-cc.html (about 120 MB)
+npm run build    # write dist/unkernel-cc.html (about 115 MB)
 ```
 
 `npm run disk` keeps the installed disk in `build/install.img` (about 170 MB) and uses it again, so later runs need no network.
@@ -24,7 +24,7 @@ Options for `npm run disk`:
 
 - `PACKAGES="bash git nodejs"` adds other Alpine packages.
 - `FREEHAND_VERSION=x.y.z` installs another version of Freehand (`freehand-ai` on PyPI; 0.1.5 is the tested one).
-- `SNAPSHOT=0` leaves out the saved machine: the HTML is about 45 MB smaller, Freehand takes about 6 s to start instead of well under 1 s, and a first prompt entered in the 10 s after that waits until its libraries are loaded.
+- `SNAPSHOT=0` leaves out the saved machine: the HTML is about 45 MB smaller, Freehand takes about 4 s to start instead of well under 1 s, and a first prompt entered in the 15 s after that waits until its libraries are loaded.
 - `REINSTALL=1` downloads and installs again.
 
 ### A gateway instead of api.anthropic.com
@@ -68,7 +68,7 @@ npm run test:e2e     # opens the built HTML in headless Chrome and exercises the
 node scripts/e2e.mjs live    # the real API with a fake key: expects a 401 (needs a network)
 ```
 
-`npm run bench`, `bench:startup`, `bench:idle`, `bench:tools` and `bench:page` take the measurements recorded in [docs/performance.md](docs/performance.md).
+`npm run bench`, `bench:startup`, `bench:idle`, `bench:tools`, `bench:profile` and `bench:page` take the measurements recorded in [docs/performance.md](docs/performance.md).
 
 ## Notes
 

@@ -9,20 +9,21 @@ was before it moved to Freehand (Claude Code 2.1.337, commit 314b4bf), measured 
 
 | | Claude Code | Freehand |
 | --- | --- | --- |
-| Size of the HTML | 364 MB | 119 MB |
-| The disk: content / packed | 420 / 192 MB | 169 / 45 MB |
-| The saved machine, packed | 70 MB | 33 MB |
+| Size of the HTML | 364 MB | 115 MB |
+| The disk: content / packed | 420 / 192 MB | 148 / 40 MB |
+| The saved machine, packed | 70 MB | 35 MB |
 | First paint (the key screen, which fades in) | 0.13-0.30 s | 0.13-0.14 s |
-| Page open to ready for input | 1.2-1.7 s | 0.62-0.69 s |
-| A key appears on screen after | 64 ms | 64-86 ms |
-| Enter to request sent, first prompt / later prompts | 1.8 s / 0.39 s | 0.51 s / 0.35-0.42 s |
-| Enter to first text of the reply, first / later | 2.5 s / 1.1 s | 2.4 s / 0.8-1.1 s |
-| A command run by the bash tool, 30 in a row: average / longest | 1.0 s / 1.4-1.8 s | 0.36 s / 0.47 s |
+| Page open to ready for input | 1.2-1.7 s | 0.62-0.67 s |
+| A key appears on screen after | 64 ms | 61-65 ms |
+| The same with two replies on the screen | | 75 ms |
+| Enter to request sent, first prompt / later prompts | 1.8 s / 0.39 s | 0.5 s / 0.36-0.43 s |
+| Enter to first text of the reply, first / later | 2.5 s / 1.1 s | 0.9-1.3 s / 1.1 s |
+| A command run by the bash tool, 30 in a row: average / longest | 1.0 s / 1.4-1.8 s | 0.28 s / 0.38 s |
 | The 30 commands with their prompts and replies | 147-151 s | 125 s |
-| Cold: ready for input | 5.9-6.2 s | 6.1-6.7 s |
-| Host CPU, idle at the prompt / after a reply (% of one core) | 2.2-2.5 / 1.1-1.4 | 5.1-5.3 / 3.7-4.3 |
+| Cold: ready for input | 5.9-6.2 s | 3.4-4.0 s |
+| Host CPU, idle at the prompt / after a reply (% of one core) | 2.2-2.5 / 1.1-1.4 | 3.5 / 3.2 |
 | Host CPU with the tab hidden (paused) | 0.1 | 0.2 |
-| Memory of the browser, all processes | 1250-1810 MB | 1500-1515 MB |
+| Memory of the browser, all processes | 1250-1810 MB | 1535-1540 MB |
 | Memory in use in the guest after a few prompts | about 330 MB | about 110 MB |
 
 Freehand shows a reply a paragraph at a time, so "first text" is its first paragraph (the mock sends one every
@@ -41,26 +42,39 @@ list draws 2000 rows at most.
   restores that and takes over the running Freehand. The snapshot is tied to its disk image by a build id; without
   a match, or with any switch that changes the setup, the page boots as before.
   - The saved state is stored in gzipped segments of 16 MB and inflated one at a time.
-  - The guest's file cache is not saved, so a resumed session reads only 13 MB of the disk (89 MB cold).
+  - The guest's file cache is not saved, so a resumed session reads only 10 MB of the disk (89 MB cold).
   - Each restore gets fresh kernel randomness.
 - **Freehand's libraries are loaded before the snapshot is taken** (`scripts/freehand-launch.py`). Freehand loads
   the Anthropic library when the first prompt is sent, and in the guest `import anthropic` takes 12 s (it defines
-  hundreds of data classes). The launcher loads it on a thread of its own beside the start and leaves a file when
-  it is done; the snapshot waits for that file. A first prompt is then sent after 0.5 s. Without this it took 22 s:
-  Freehand kept drawing its "thinking" line meanwhile, and the guest has one CPU for both.
-  After a cold start the loading ends about 9 s after the input screen appears; a prompt entered before that waits.
-- **Freehand redraws its screen less often** (the same launcher). Drawing the screen takes about 35 ms of the
-  guest's CPU, and Freehand draws it every 0.12 s also when nothing has changed, and 30 times a second while the
-  model works. Its terminal library (prompt_toolkit) takes two numbers for this when the screen is set up, and the
-  launcher changes them:
+  hundreds of data classes). The launcher loads it on a thread of its own and leaves a file when it is done; the
+  snapshot waits for that file. A first prompt is then sent after 0.5 s. Without this it took 22 s: Freehand kept
+  drawing its "thinking" line meanwhile, and the guest has one CPU for both.
+  - The loading starts once Freehand's screen is set up. Beside the start, the two took turns and a cold start
+    (which is also what Restart in the page does) showed its input screen after 6.1 to 6.7 s; now after 3.4 s.
+    The libraries are loaded 14 s after that, and a prompt entered before then waits.
+- **One reply is rehearsed before the snapshot is taken** (the same launcher). The library builds its checks for
+  each kind of event when the first one arrives: the first reply of a session took 5.7 s of Freehand's CPU, the
+  later ones 4.5 s. The launcher reads one canned reply (thinking, text, a tool call) from a server in its own
+  process, the way Freehand reads them. The first text of the first reply is then on screen 0.9 to 1.3 s after
+  Enter instead of 2.4 s. The saved machine is 1.5 MB larger for it.
+- **Freehand redraws its screen less often** (the same launcher). Drawing the screen takes 35 ms of the guest's
+  CPU at an empty prompt and 70 to 90 ms with a reply on it, and Freehand draws it every 0.12 s also when nothing
+  has changed, and 30 times a second while the model works. Its terminal library (prompt_toolkit) has two numbers
+  for this, and the launcher changes them:
   - the refresh when nothing asks for one, every 5 s instead of every 0.12 s (`UNKERNEL_CC_REFRESH`). Idle at the
-    prompt the host's CPU is at 5% of a core instead of 38 to 42%. What waits for the refresh is small: a notice
+    prompt the host's CPU is at 3.5% of a core instead of 38 to 42%. What waits for the refresh is small: a notice
     that goes away by itself stays up to that much longer.
-  - at least 0.2 s between two redraws (`UNKERNEL_CC_REDRAW`). The mock's reply, 7.5 s long, then arrives in
-    8.7 to 9.1 s instead of 12.2 s: without the limit Freehand redrew for every piece of the reply and fell
-    behind in reading it.
+  - at least 0.3 s between two redraws that Freehand's other threads ask for (`UNKERNEL_CC_REDRAW`): the one that
+    moves the activity line and the one that receives the reply. The mock's reply, 7.5 s long, then arrives in
+    8.4 s instead of 12.2 s: without the limit Freehand redrew for every piece of the reply and fell behind in
+    reading it. What the main thread asks for is drawn at once, so a typed key is not held back: with one limit
+    for all redraws, keys typed quickly took up to 0.2 s to appear (now 57 ms).
+- **The disk holds only what is in use** (`scripts/ext4.mjs`). What the install deletes again (pip, what it
+  downloaded) and the log of the file system's journal keep their content on the disk: 24 MB of 169 MB.
+  `npm run disk` reads the block bitmaps of the cleanly unmounted file system and leaves those blocks out, which
+  makes the packed disk 40 MB instead of 45 MB.
 - **Restoring starts while the page is still loading** (`src/early.mjs`). The browser reads the file front to back,
-  and the disk is half of it. The snapshot is placed before the disk, and a small script right after it starts the
+  and the disk is nearly half of it. The snapshot is placed before the disk, and a small script right after it starts the
   worker and hands the snapshot over; unpacking it then runs alongside the reading of the disk.
 - **A program in the guest gets the same addresses every time it starts** (no address-space randomisation;
   unkernel boots that way since 0.3.0-261207). unkernel finds the code it has translated by address, so with
@@ -78,30 +92,41 @@ list draws 2000 rows at most.
 
 ## Where the remaining time goes
 
-Of the 0.65 s to the input screen: the browser has read the 119 MB file after 0.35 s (the snapshot is being
-unpacked in the worker meanwhile), the parts are unpacked after 0.43 s, the machine is restored after 0.6 s, and
+Of the 0.65 s to the input screen: the browser has read the 115 MB file after 0.35 s (the snapshot is being
+unpacked in the worker meanwhile), the parts are unpacked after 0.42 s, the machine is restored after 0.6 s, and
 taking over Freehand and playing its screen into the terminal takes the rest.
 
-A command that Freehand runs with its bash tool takes 0.28 s at the start of a conversation and 0.4 s after 30 of
+Nearly all of Freehand's own CPU time goes into drawing its screen (`npm run bench:profile`): prompt_toolkit lays
+out and compares the whole screen, cell by cell, in Python for every redraw. Of the 4.5 s of CPU that a reply of
+9 s takes, 2.8 s are the main thread drawing and 1.5 s the thread that reads the reply; of the 1.3 s for a command,
+0.9 s are drawing. Python's garbage collector takes 2.5% of a session.
+
+A command that Freehand runs with its bash tool takes 0.25 s at the start of a conversation and 0.35 s after 30 of
 them: the time grows with the conversation.
 
-While a reply streams, the host is at 50% of a core, and a reply the API sends in 7.5 s is on screen 10 to 11 s
-after Enter. Freehand's own redraws are a part of that (above); the rest is reading the stream and drawing each
-paragraph as Markdown.
+While a reply streams, the host is at 50% of a core. In the page a reply that the mock sends in 7.5 s is all on
+screen 10.5 s after Enter; under Node, 9 s. The mock's own timers run late in the page, where they share a thread
+with the machine.
 
-Idle, the 5% of a core are Freehand's refresh every 5 s and its timers (one thread wakes ten times a second to see
-whether the model is working). With a refresh every 10 s it is 3%.
+Idle, the 3.5% of a core are Freehand's refresh every 5 s and its timers (one thread wakes ten times a second to
+see whether the model is working, another twice a second).
 
-A cold start is guest CPU: 3.5 s for Freehand to draw its input screen when it starts alone, 6 s with the libraries
-loading beside it, and about 15 s until those are loaded.
+A cold start is guest CPU: 3.4 s for Freehand to draw its input screen and 14 s more until the libraries are
+loaded and the reply rehearsed.
 
 ## Tried, without gain
 
-- A refresh every 2 s: 5.8 to 7.0% of a core when idle. Every 10 s: 3.0 to 3.2%, but notices stay too long.
-- At least 0.1 s between redraws: the reply arrives in 9.4 to 9.6 s. At least 0.35 s: 8.4 to 8.8 s, but a key
-  shows later (94 ms against 79).
-- Loading the Anthropic library before Freehand starts, not beside it: the same for a resumed session, but a cold
-  start shows its input screen after 13.5 s instead of 6 s.
+- A refresh every 2 s: 5.8 to 7.0% of a core when idle (measured when every 5 s gave 5%). Every 10 s: 3.0 to
+  3.2%, but notices stay too long.
+- At least 0.2 s between redraws instead of 0.3 s: the main thread draws for 3.5 s of a reply instead of 2.8 s.
+  At least 0.5 s: 2.0 s, but the activity line moves twice a second.
+- Freehand's animation thread asking for a redraw only as often as one is drawn, and looking twice a second
+  instead of ten times whether the model works: idle 3.0 to 3.4% against 3.2 to 4.1%, within the spread.
+- Python's garbage collector: the loaded libraries taken out of its reach (`gc.freeze()`) and a higher threshold
+  for collections: 0.4 s instead of 0.6 s in a session of 24 s of CPU.
+- A guest with 1024 or 512 MiB of memory instead of 2048: the saved machine is 32 MB instead of 34 MB.
+- Loading the Anthropic library before Freehand starts, not after its screen is there: the same for a resumed
+  session, but a cold start shows its input screen after 13.5 s.
 - From the time this page ran Claude Code, and not measured again: more guest memory, the work folder on the
   guest's disk instead of 9p, read-ahead on the disk and batching the bridge's writes made no difference; unkernel's
   own JIT off was about nine times slower.
@@ -122,7 +147,8 @@ npm run bench            # session timings under Node (COLD=1: without the saved
 npm run bench:startup    # disk reads and the terminal path during a cold start
 npm run bench:idle       # host CPU: idle, while a reply streams, paused (COLD=1: after a boot)
 ROUNDS=6 npm run bench:tools    # starting programs, and 30 commands run by Freehand's bash tool
-COLD=1 npm run bench -- label '{"UNKERNEL_CC_REDRAW":"0"}'    # a session with another setting of the launcher
+npm run bench:profile -- 2 4    # where Freehand's time goes: two replies and four commands (SAMPLE=0: CPU per turn only)
+LAUNCHER=1 COLD=1 npm run bench -- label '{"UNKERNEL_CC_REDRAW":"0"}'    # a session with another setting of the launcher (LAUNCHER=1: as it is in the source)
 ENV='{"UNKERNEL_CC_REFRESH":"0"}' npm run bench:idle          # idle CPU with Freehand's own refresh
 node scripts/e2e.mjs many    # a work folder with 3000 files
 ```
