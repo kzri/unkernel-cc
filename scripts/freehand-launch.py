@@ -9,10 +9,16 @@ import threading
 os.environ.setdefault("UNKERNEL_CC_KEY", "set-in-the-page")
 
 
+screen_set_up = threading.Event()  # Freehand has started and is about to draw its screen
+
+
 def warm():
     # Freehand loads the Anthropic library when the first prompt is sent, and in this guest that takes 12 s.
-    # Loading it here, beside the start, has it done by the time a prompt is typed; and the saved machine the page
-    # resumes is taken after this has finished (the file tells scripts/mkdisk.mjs), so a resumed session never waits.
+    # Loading it here has it done by the time a prompt is typed; and the saved machine the page resumes is taken
+    # after this has finished (the file tells scripts/mkdisk.mjs), so a resumed session never waits. It starts once
+    # Freehand's screen is there: beside the start, the two took turns on the guest's one CPU and the screen came
+    # after 6 s instead of 3.5 s (which is what Restart in the page, or a page without a saved machine, waits for).
+    screen_set_up.wait(30)
     try:
         import anthropic  # noqa: F401
         import anthropic.types  # noqa: F401
@@ -101,13 +107,12 @@ def calm():
             return float(default)
 
     refresh, redraw = seconds("UNKERNEL_CC_REFRESH", "5"), seconds("UNKERNEL_CC_REDRAW", "0.3")
-    if not refresh and not redraw:
-        return
     try:
         from prompt_toolkit.application import Application
         setup, invalidate = Application.__init__, Application.invalidate
 
         def patient(self, *args, **options):
+            screen_set_up.set()
             given = options.get("refresh_interval")
             if refresh and given is not None and given < refresh:
                 options["refresh_interval"] = refresh
