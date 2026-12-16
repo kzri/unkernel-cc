@@ -15,7 +15,7 @@ Unofficial; not affiliated with Microsoft or Anthropic. You need your own Anthro
 ```sh
 npm install
 npm run disk     # build a disk with Python, Freehand, bash and git on it, and save the started machine (about 3 minutes; needs a network)
-npm run build    # write dist/unkernel-cc.html (about 115 MB)
+npm run build    # write dist/unkernel-cc.html (about 113 MB)
 ```
 
 `npm run disk` keeps the installed disk in `build/install.img` (about 170 MB) and uses it again, so later runs need no network.
@@ -76,7 +76,7 @@ node scripts/e2e.mjs live    # the real API with a fake key: expects a 401 (need
 - Only `~/work` is kept between loads. Freehand's own settings, history and conversations start fresh every time.
 - The page resumes a machine that was saved at build time with Freehand already running, so every load continues that same Freehand process. The conversation starts empty each time. Add `?start=cold` to the URL to boot and start Freehand instead.
 - The guest has no network. Only Freehand's API calls leave the page, straight to `api.anthropic.com` (or to the gateway the page was built for); the key is added on the page side and is never given to the guest. So when the API rejects the key, Freehand's own advice (set `UNKERNEL_CC_KEY`, `/login`) does not apply: reload the page and enter another key.
-- Freehand is started through a small launcher (`scripts/freehand-launch.py`) that loads its libraries ahead of the first prompt and makes it redraw its screen less often; in an emulated Linux both cost far more than on a real computer ([docs/performance.md](docs/performance.md)).
+- Freehand is started through a small launcher (`scripts/freehand-launch.py`) that loads its libraries and looks up its key bindings ahead of time, makes it redraw its screen less often and has the mouse reported only while a button is held; in an emulated Linux each of these costs far more than on a real computer ([docs/performance.md](docs/performance.md)).
 - The built HTML contains Freehand and its Python packages, Python, the Linux kernel (GPL-2.0) and Alpine Linux packages; passing it on means meeting each of their licenses. This repository holds only the source and build steps.
 
 ## License

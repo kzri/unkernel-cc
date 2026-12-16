@@ -5,16 +5,21 @@ Freehand 0.1.5 and unkernel 0.3.0-261211, against the built-in mock API. The col
 was before it moved to Freehand (Claude Code 2.1.337, commit 314b4bf), measured on the same computer a day earlier.
 "Cold" is the page without the saved machine (`SNAPSHOT=0`, or `?start=cold`).
 
+The same build measures up to 20% apart from one hour to the next on this computer (a key typed before: 50 ms in
+one run of the benchmark, 67 ms in another). Where two ways are compared below, they were measured in turns.
+
 ## Results
 
 | | Claude Code | Freehand |
 | --- | --- | --- |
-| Size of the HTML | 364 MB | 115 MB |
+| Size of the HTML | 364 MB | 113 MB |
 | The disk: content / packed | 420 / 192 MB | 148 / 40 MB |
-| The saved machine, packed | 70 MB | 35 MB |
+| The saved machine, packed | 70 MB | 33 MB |
 | First paint (the key screen, which fades in) | 0.13-0.30 s | 0.13-0.14 s |
-| Page open to ready for input | 1.2-1.7 s | 0.62-0.67 s |
-| A key appears on screen after | 64 ms | 61-65 ms |
+| Page open to ready for input | 1.2-1.7 s | 0.55-0.67 s |
+| A key appears on screen after | 64 ms | 50-70 ms |
+| The first key after the page is opened | | 76 ms |
+| Twelve Japanese characters, entered at once | | 91 ms |
 | The same with two replies on the screen | | 75 ms |
 | Enter to request sent, first prompt / later prompts | 1.8 s / 0.39 s | 0.5 s / 0.36-0.43 s |
 | Enter to first text of the reply, first / later | 2.5 s / 1.1 s | 0.9-1.3 s / 1.1 s |
@@ -23,7 +28,7 @@ was before it moved to Freehand (Claude Code 2.1.337, commit 314b4bf), measured 
 | Cold: ready for input | 5.9-6.2 s | 3.4-4.0 s |
 | Host CPU, idle at the prompt / after a reply (% of one core) | 2.2-2.5 / 1.1-1.4 | 3.5 / 3.2 |
 | Host CPU with the tab hidden (paused) | 0.1 | 0.2 |
-| Memory of the browser, all processes | 1250-1810 MB | 1535-1540 MB |
+| Memory of the browser, all processes | 1250-1810 MB | 1505-1540 MB |
 | Memory in use in the guest after a few prompts | about 330 MB | about 110 MB |
 
 Freehand shows a reply a paragraph at a time, so "first text" is its first paragraph (the mock sends one every
@@ -69,6 +74,25 @@ list draws 2000 rows at most.
     8.4 s instead of 12.2 s: without the limit Freehand redrew for every piece of the reply and fell behind in
     reading it. What the main thread asks for is drawn at once, so a typed key is not held back: with one limit
     for all redraws, keys typed quickly took up to 0.2 s to appear (now 57 ms).
+- **Keys are looked up before they are typed** (the same launcher). prompt_toolkit finds what a key is bound to by
+  going through all of its bindings, some six hundred, and keeps the answer per key. A key cost 20 ms more the
+  first time it was typed, and the first key of all 0.1 s more, while the bindings were put together; and the saved
+  machine had never had a key typed, so that was paid again after every load. Text in a script with many
+  characters kept paying it. The launcher sorts the bindings by the key they start with and goes through those
+  that can match (it compares its answers with prompt_toolkit's own before it takes their place), and looks up
+  the keys of a keyboard once Freehand's screen is there. On the saved machine, in turns with the build before:
+  the first key 155 ms, now 76 ms; a key typed for the first time 78 ms, now 72 ms (typed before: 67 to 69 ms);
+  twelve Japanese characters at once 131 ms, now 91 ms (the same twelve again: 83 ms). `UNKERNEL_CC_KEYS=0`
+  leaves prompt_toolkit's own.
+- **The mouse is reported only while a button is held** (the same launcher). prompt_toolkit asks the terminal for
+  every movement of the mouse and draws the screen again for each report: with the mouse moving over Freehand,
+  40% of the guest's CPU and half a core of the host, at an empty prompt as with a reply on the screen. Neither
+  it nor Freehand does anything with a movement unless a button is held (which selects text), so the launcher
+  has it ask for those only (terminal mode 1002 in place of 1003); the terminal then sends none of the others.
+  `UNKERNEL_CC_MOTION=1` leaves prompt_toolkit's own.
+- **Free memory is emptied before the snapshot is taken** (`src/vm.mjs`). Memory that was freed keeps what was in
+  it: 8 MB of the saved machine. A file of zeros that fills the free memory, and is removed again, leaves it
+  empty; the saved machine is 33.3 MB packed instead of 35.4 MB.
 - **The disk holds only what is in use** (`scripts/ext4.mjs`). What the install deletes again (pip, what it
   downloaded) and the log of the file system's journal keep their content on the disk: 24 MB of 169 MB.
   `npm run disk` reads the block bitmaps of the cleanly unmounted file system and leaves those blocks out, which
@@ -92,9 +116,12 @@ list draws 2000 rows at most.
 
 ## Where the remaining time goes
 
-Of the 0.65 s to the input screen: the browser has read the 115 MB file after 0.35 s (the snapshot is being
-unpacked in the worker meanwhile), the parts are unpacked after 0.42 s, the machine is restored after 0.6 s, and
-taking over Freehand and playing its screen into the terminal takes the rest.
+Of the 0.55 to 0.65 s to the input screen: the browser has read the 113 MB file after 0.31 to 0.35 s (the snapshot
+is being unpacked in the worker meanwhile), the parts are unpacked after 0.37 to 0.42 s, the machine is restored
+after 0.52 to 0.6 s, and taking over Freehand and playing its screen into the terminal takes the rest.
+
+Of the 50 to 70 ms for a key: Freehand reads it and finds and runs its binding in 5 to 10 ms, draws its screen in
+35 to 45 ms, and the rest is the way through the guest's terminal to the page.
 
 Nearly all of Freehand's own CPU time goes into drawing its screen (`npm run bench:profile`): prompt_toolkit lays
 out and compares the whole screen, cell by cell, in Python for every redraw. Of the 4.5 s of CPU that a reply of
@@ -127,6 +154,17 @@ loaded and the reply rehearsed.
 - A guest with 1024 or 512 MiB of memory instead of 2048: the saved machine is 32 MB instead of 34 MB.
 - Loading the Anthropic library before Freehand starts, not after its screen is there: the same for a resumed
   session, but a cold start shows its input screen after 13.5 s.
+- The pieces of a reply joined into larger ones on the way in (the API sends some forty events a second, and
+  Freehand's thread that reads them takes 1.5 to 2 s of CPU for a reply): joined every 0.1 s, a reply takes 4.3 s
+  of Freehand's CPU instead of 4.7 s; every 0.3 s, 4.1 s. Nothing is on screen sooner for it, and it means
+  rewriting the reply stream between the API and Freehand, so it was left out.
+- Two of prompt_toolkit's loops over every cell of the screen replaced by quicker ones (the mouse handlers set a
+  row at a time, a style added to each different cell once): a key appeared after 74 to 79 ms either way.
+- zstd in place of gzip: the saved machine would be 25 MB instead of 35 MB and the disk 35 MB instead of 40 MB,
+  the HTML some 20 MB smaller. Chrome's `DecompressionStream` unpacks neither zstd nor brotli, so the page would
+  have to bring a decoder of its own; not done.
+- Storing a page of the saved machine's memory once when it occurs twice, or not at all when the disk has it:
+  0.3 MB of the 178 MB occur twice, and 10 MB are also a block of the disk.
 - From the time this page ran Claude Code, and not measured again: more guest memory, the work folder on the
   guest's disk instead of 9p, read-ahead on the disk and batching the bridge's writes made no difference; unkernel's
   own JIT off was about nine times slower.
@@ -150,5 +188,6 @@ ROUNDS=6 npm run bench:tools    # starting programs, and 30 commands run by Free
 npm run bench:profile -- 2 4    # where Freehand's time goes: two replies and four commands (SAMPLE=0: CPU per turn only)
 LAUNCHER=1 COLD=1 npm run bench -- label '{"UNKERNEL_CC_REDRAW":"0"}'    # a session with another setting of the launcher (LAUNCHER=1: as it is in the source)
 ENV='{"UNKERNEL_CC_REFRESH":"0"}' npm run bench:idle          # idle CPU with Freehand's own refresh
+LAUNCHER=1 COLD=1 npm run bench -- label '{"UNKERNEL_CC_KEYS":"0"}'      # the first key and Japanese text with prompt_toolkit's own lookup
 node scripts/e2e.mjs many    # a work folder with 3000 files
 ```
