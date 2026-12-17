@@ -1,11 +1,11 @@
-// Writes dist/unkernel-cc.html: a self-contained HTML with Linux and Freehand embedded.
+// Writes dist/unkernel-cc.html: a self-contained HTML with Linux and Pi embedded.
 //  npm run build          (run npm run disk first, to make build/disk.bin)
-//  API_URL=https://gateway.example npm run build     Freehand's API calls go to this gateway instead of
+//  API_URL=https://gateway.example npm run build     Pi's API calls go to this gateway instead of
 //                         api.anthropic.com (src/api.mjs). OUT=<file> writes somewhere else (the tests use it).
 //
 // Two markers in src/index.html are replaced:
 //  <!-- build:style -->    the xterm CSS + the icons (src/icons.mjs) + src/style.css
-//  <!-- build:scripts -->  the embedded data as base64 (kernel and Alpine gzipped; the Freehand disk and the
+//  <!-- build:scripts -->  the embedded data as base64 (kernel and Alpine gzipped; the Pi disk and the
 //                          snapshot of the started machine, if there is one, are packed already) and
 //                          src/worker.mjs, src/early.mjs and src/main.mjs, each bundled into one script.
 //                          The order matters: the browser reads the file front to back, and early.mjs starts
@@ -70,4 +70,4 @@ await put(`<script>${earlyJs}</script>\n`); // runs here, with the disk still to
 await embed("disk", readFileSync(DISK)); // packed in chunks already (src/lazy-disk.mjs)
 await put(`<script type="module">${pageJs}</script>\n${tail}`);
 await new Promise((done) => w.end(done));
-console.log(`${process.env.OUT ?? "dist/unkernel-cc.html"}: ${(statSync(OUT).size / 1e6).toFixed(1)} MB${existsSync(SNAPSHOT) ? "" : " (no snapshot: Freehand starts cold)"}${isGateway(API) ? `\nAPI calls go to ${API}${isUnencrypted(API) ? " (not encrypted: the key travels in the clear)" : ""}` : ""}`);
+console.log(`${process.env.OUT ?? "dist/unkernel-cc.html"}: ${(statSync(OUT).size / 1e6).toFixed(1)} MB${existsSync(SNAPSHOT) ? "" : " (no snapshot: Pi starts cold)"}${isGateway(API) ? `\nAPI calls go to ${API}${isUnencrypted(API) ? " (not encrypted: the key travels in the clear)" : ""}` : ""}`);

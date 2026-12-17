@@ -265,7 +265,7 @@ body.resizing-x .term, body.resizing-y .term { pointer-events: none; }
 .drop-hint { position: absolute; inset: 8px; z-index: 6; display: grid; place-items: center; border: 1.5px dashed var(--gold-line); border-radius: 10px; background: rgb(7 10 16 / .84); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); color: var(--gold-1); font-weight: 600; pointer-events: none; }
 .drop-hint span { display: inline-flex; align-items: center; gap: 10px; margin: 12px; padding: 9px 16px; border-radius: 999px; background: var(--gold-soft); border: 1px solid var(--gold-line); text-align: center; }
 
-/* Over Freehand: while it starts, and when it has exited */
+/* Over Pi: while it starts, and when it has exited */
 .overlay { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; background: rgb(7 10 16 / .72); -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); }
 .overlay.quiet { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; pointer-events: none; color: var(--muted); }
 .overlay.quiet p { display: flex; align-items: center; gap: 10px; }

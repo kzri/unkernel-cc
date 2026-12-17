@@ -10,7 +10,7 @@ const u8 = (buffer) => new Uint8Array(buffer);
 
 const methods = {
   // The page calls this while it is still loading (early.mjs): the kernel, the Alpine image and the snapshot are
-  // there, the Freehand disk is not. Start on what takes long, unpacking the saved machine; boot waits for it.
+  // there, the Pi disk is not. Start on what takes long, unpacking the saved machine; boot waits for it.
   prepare({ kernel, distro, snapshot }) {
     early = { kernel: u8(kernel), distro: u8(distro), snapshot: prepareSnapshot(u8(snapshot)) };
     early.snapshot.catch(() => {}); // a failure is reported by boot, which then starts the machine without it

@@ -13,15 +13,15 @@ const THEME = {
 };
 
 // Opens a terminal in `el` and keeps it sized to it.
-//   onCopy(text):   the program set the clipboard (Freehand does when text is selected with the mouse)
+//   onCopy(text):   the program set the clipboard (Pi does when text is selected with the mouse)
 //   onTitle(title): the program set the window title
 //   onLink(url):    the pointer is over a link (url) or has left it (null); a click opens it in a new tab
 export function createTerminal(el, { fontSize = 13, scrollback = 5000, onCopy = () => {}, onTitle = () => {}, onLink = () => {} } = {}) {
   const term = new Terminal({
     fontFamily: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", Consolas, "Liberation Mono", monospace',
     fontSize, lineHeight: 1.15, cursorBlink: true, scrollback, theme: THEME,
-    macOptionIsMeta: true, // Option+key reaches the program as Alt (word movement in shells, Freehand shortcuts)
-    // A program that tracks the mouse (Freehand does) gets the drags; with Option (Shift elsewhere) held the
+    macOptionIsMeta: true, // Option+key reaches the program as Alt (word movement in shells, Pi shortcuts)
+    // A program that tracks the mouse (Pi does) gets the drags; with Option (Shift elsewhere) held the
     // terminal selects text itself.
     macOptionClickForcesSelection: true,
     linkHandler: {

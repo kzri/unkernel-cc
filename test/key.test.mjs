@@ -33,10 +33,10 @@ test("verifyKey: a gateway is asked with a bearer token, and nothing meant for A
   assert.equal(seen.url, "https://gateway.example:4000/anthropic/v1/models?limit=1");
   assert.deepEqual(seen.headers, { authorization: "Bearer k1", "anthropic-version": "2023-06-01" });
   assert.equal((await verifyKey("k", { api, gateway: true, fetchImpl: async () => ({ status: 401 }) })).state, "invalid");
-  assert.equal((await verifyKey("k", { api, gateway: true, fetchImpl: async () => ({ status: 404 }) })).state, "ok", "a gateway without a model list: left to Freehand");
+  assert.equal((await verifyKey("k", { api, gateway: true, fetchImpl: async () => ({ status: 404 }) })).state, "ok", "a gateway without a model list: left to Pi");
 });
 
-test("verifyKey: 401 is invalid; other statuses are left to Freehand", async () => {
+test("verifyKey: 401 is invalid; other statuses are left to Pi", async () => {
   assert.equal((await verifyKey("k", { api, fetchImpl: async () => ({ status: 401 }) })).state, "invalid");
   assert.equal((await verifyKey("k", { api, fetchImpl: async () => ({ status: 429 }) })).state, "ok");
   assert.equal((await verifyKey("k", { api, fetchImpl: async () => ({ status: 529 }) })).state, "ok");

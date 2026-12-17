@@ -1,15 +1,15 @@
-// A saved machine with Freehand already started, so that the page can resume it instead of starting Freehand
-// (about 6.5 s of emulated CPU). scripts/mkdisk.mjs takes it; vm.mjs restores it.
+// A saved machine with Pi already started, so that the page can resume it instead of starting Pi
+// (about 9 s of emulated CPU, and what its first prompt costs on top). scripts/mkdisk.mjs takes it; vm.mjs restores it.
 //
 // Container layout (integers little-endian):
 //   8 bytes   "UKCCSNP2"
 //   u32       length of the header
 //   header    JSON: { buildId, cols, rows, preludeLength, stateLength, segmentLength,
 //                     segmentSizes: [gzip byte length of each segment], ...meta }
-//   prelude   what Freehand had written to its terminal when the snapshot was taken (see terminalPrelude)
+//   prelude   what puts a terminal in the state Pi's was in when the snapshot was taken (see terminalPrelude)
 //   segments  gzip streams: the machine as unkernel's encodeSnapshot() made it, cut every segmentLength bytes
 //
-// Why segments, when one gzip stream would do: inflating 290 MB in one go left the browser holding about 350 MB more
+// Why segments, when one gzip stream would do: inflating 290 MB (a saved machine of that time) in one go left the browser holding about 350 MB more
 // for the rest of the session (measured in Chrome 158; the pieces the stream is assembled from are freed but not
 // given back). Inflating 16 MB at a time into an array allocated up front does not.
 //
@@ -64,17 +64,28 @@ export function unpackSnapshot(bytes) {
 }
 
 // Questions a program asks its terminal (device attributes, terminal version, keyboard protocol, OSC queries).
-const QUERIES = /\x1b\[[>=]?[0-9]*c|\x1b\[>[0-9]*q|\x1b\[\?u|\x1b\][0-9]+;\?(?:\x07|\x1b\\)/g;
+const QUERIES = /\x1b\[[>=]?[0-9]*c|\x1b\[>[0-9]*q|\x1b\[\?u|\x1b\][0-9]+(?:;[0-9]+)*;\?(?:\x07|\x1b\\)/g;
 // What xterm.js answers to "which terminal are you?" (primary device attributes), for a program that waits for the answer.
 export const DEVICE_ATTRIBUTES_QUERY = "\x1b[c";
 export const DEVICE_ATTRIBUTES_ANSWER = "\x1b[?1;2c";
 
-// Turns the recorded terminal output into something to play into a fresh terminal after a restore: it puts the
-// terminal in the state Freehand left it in (alternate screen, mouse and paste modes) and shows the screen as it
-// was. The questions are taken out: Freehand has had its answers, and a second answer would arrive as typed input.
-export function terminalPrelude(chunks) {
-  let text = "";
-  for (const c of chunks) for (let i = 0; i < c.length; i += 8192) text += String.fromCharCode(...c.subarray(i, i + 8192)); // bytes as latin-1 characters
-  text = text.replace(QUERIES, "");
-  return Uint8Array.from(text, (ch) => ch.charCodeAt(0));
+// What a program sets in its terminal for as long as it runs: private modes (alternate screen, mouse reports,
+// pasting in brackets, ...), keyboard flags, the keypad's mode, and the window's title.
+const SETTINGS = /\x1b\[\?([0-9;]+)([hl])|\x1b\[[>=<][0-9;]*u|\x1b[=>]|\x1b\][012];[^\x07\x1b]*(?:\x07|\x1b\\)/g;
+
+// Makes of the recorded terminal output something to play into a fresh terminal after a restore: it puts the
+// terminal in the state Pi left it in and shows the screen as it was.
+//   before: what Pi wrote up to the last time it drew its whole screen. Only what that set is kept (each mode as it
+//           was set last, the last title): not the text, which is no longer on the screen.
+//   screen: what it wrote from then on, starting with the whole screen. Kept as it is, but for the questions: Pi
+//           has had its answers, and a second answer would arrive as typed input.
+export function terminalPrelude(before, screen) {
+  const latin1 = (chunks) => { let text = ""; for (const c of chunks) for (let i = 0; i < c.length; i += 8192) text += String.fromCharCode(...c.subarray(i, i + 8192)); return text; }; // bytes as characters
+  const set = new Map(); // what was set -> the sequence that set it last, in the order of those
+  const keep = (what, sequence) => { set.delete(what); set.set(what, sequence); };
+  for (const [sequence, modes, to] of latin1(before).matchAll(SETTINGS)) {
+    if (modes) for (const mode of modes.split(";")) keep(`?${mode}`, `\x1b[?${mode}${to}`);
+    else keep(sequence.startsWith("\x1b]") ? "title" : sequence.length === 2 ? "keypad" : sequence, sequence);
+  }
+  return Uint8Array.from([...set.values()].join("") + latin1(screen).replace(QUERIES, ""), (ch) => ch.charCodeAt(0));
 }

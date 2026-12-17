@@ -1,4 +1,4 @@
-// The Linux that runs Freehand: boots from the embedded kernel, Alpine image and Freehand disk,
+// The Linux that runs Pi: boots from the embedded kernel, Alpine image and Pi disk,
 // and sets up the bridge to the API (bridge.mjs). Works the same on the page thread, inside a Web Worker and under Node.
 import { createKernel, decodeSnapshot, encodeSnapshot, MemoryFs } from "unkernel"; // the web build in the browser, the Node build under Node
 import { apiBase, isGateway } from "./api.mjs";
@@ -13,8 +13,8 @@ export const WORK = "/home/user/work";
 
 // parts: { kernel, distro, disk, snapshot? }, each a Uint8Array. kernel and distro may be gzipped (the page embeds
 // them so). disk is an image in the format of lazy-disk.mjs and stays packed. snapshot (optional, see snapshot.mjs)
-// is a saved machine with Freehand already started: when it belongs to this disk the machine is resumed from it
-// instead of booting, and the first spawn("agent") takes over the Freehand that is already running. If it cannot
+// is a saved machine with Pi already started: when it belongs to this disk the machine is resumed from it
+// instead of booting, and the first spawn("agent") takes over the Pi that is already running. If it cannot
 // be used, the machine boots as it does without one. In place of the snapshot's bytes, parts.snapshot may be what
 // prepareSnapshot() made of them, or the promise of that.
 // (scripts/mkdisk.mjs passes a writable disk device as parts.disk instead, and calls snapshot() to make that file.)
@@ -23,11 +23,11 @@ export const WORK = "/home/user/work";
 //   onFiles:  called on every change with (puts, dels) = (what was written, paths that are gone). Saving is the caller's job.
 //   onBridge: called for every API call the bridge forwards (when the response starts, and again with done: true)
 // options.test holds switches for tests and measurements:
-//   { mock: use the mock API, settings: more Freehand settings (~/.freehand/config.json), env: extra environment variables,
-//     askTrust: let Freehand ask whether the work folder is trusted, memoryMiB, disk: LazyDisk options,
+//   { mock: use the mock API, settings: more Pi settings (~/.pi/agent/settings.json), env: extra environment variables,
+//     askTrust: let Pi ask whether the work folder is trusted, memoryMiB, disk: LazyDisk options,
 //     kernel: more createKernel options, fetchImpl: a function to use instead of fetch() for API calls,
 //     cold: boot even if there is a snapshot }
-// Anything that changes how the guest or Freehand is set up (settings, env, askTrust, memoryMiB, kernel, workOnDisk)
+// Anything that changes how the guest or Pi is set up (settings, env, askTrust, memoryMiB, kernel, workOnDisk)
 // also means a boot: the snapshot was taken with the defaults.
 export async function createMachine(parts, { onBridge = () => {}, onFiles = () => {}, log = () => {}, files = [], test = {} } = {}) {
   let key = ""; // the API key. The bridge puts it on requests; the guest never gets it.
@@ -72,21 +72,27 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
     snapshotState: () => distroState,
     snapshotSeal: () => ({ state: distroState, done: Promise.resolve() }),
   };
-  // The disk with Freehand on it. It is inflated piece by piece as the guest reads it; writes go to an overlay in
+  // The disk with Pi on it. It is inflated piece by piece as the guest reads it; writes go to an overlay in
   // memory, so reloading the page gives the original disk back.
   const diskImage = parts.disk instanceof Uint8Array ? parseImage(parts.disk) : null;
   const openDisk = () => (diskImage ? new LazyDisk(diskImage, { ...test.disk, identity: diskImage.buildId ? diskIdentity(diskImage.buildId) : null }) : parts.disk);
+  // API calls go to fetch(), or to what a test puts in its place; while the build rehearses a reply (snapshot()
+  // below), to a made-up one. calls counts them: [begun, ended].
+  const upstream = test.fetchImpl ?? (test.mock ? mockApi() : (...a) => fetch(...a));
+  let rehearsal = null;
+  const calls = [0, 0];
+  const bridged = (e) => { if (e.phase === "request") calls[0]++; else if (e.phase !== "response") calls[1]++; onBridge(e); };
   const options = (disk) => ({
     kernel, distro, disks: [disk],
     mounts: test.workOnDisk ? {} : { [WORK]: work }, // test.workOnDisk: keep ~/work on the guest's disk instead (for comparison; nothing is saved)
-    commands: { "api-bridge": apiBridge({ upstream: API, gateway: isGateway(API), getKey: () => key, log: onBridge, ...(test.fetchImpl ? { fetchImpl: test.fetchImpl } : test.mock ? { fetchImpl: mockApi() } : {}) }) },
+    commands: { "api-bridge": apiBridge({ upstream: API, gateway: isGateway(API), getKey: () => key, log: bridged, fetchImpl: (...a) => (rehearsal ?? upstream)(...a) }) },
     log,
     ...test.kernel,
   });
 
   // ---- Resume the snapshot, or boot ----
   let vm = null, disk = null;
-  let warm = null; // after a restore: the Freehand that is already running, until spawn() takes it over
+  let warm = null; // after a restore: the Pi that is already running, until spawn() takes it over
   let note = "";   // why a snapshot was not used, if one was there
   const defaults = !(test.cold || test.settings || test.askTrust || test.memoryMiB || test.kernel || test.workOnDisk || Object.keys(test.env ?? {}).length);
   if (parts.snapshot && diskImage?.buildId && defaults) {
@@ -100,7 +106,7 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
       warm = { session: restore.ttys?.[0], prelude };
       if (!warm.session) warm = null;
       // The kernel keeps the snapshot object it was given, and with it a second copy of the guest's memory (about
-      // 290 MB; measured: 330 MB less in the browser without it). The memory is in the machine now: let go of it,
+      // 190 MB; measured with one of 290 MB: 330 MB less in the browser without it). The memory is in the machine now: let go of it,
       // and free it at once instead of whenever the garbage collector gets to it (detaching does that).
       const copy = restore.memory;
       restore.memory = new Uint8Array(0);
@@ -112,7 +118,7 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
     }
   }
   const restored = !!vm;
-  delete parts.snapshot; // not needed again (66 MB)
+  delete parts.snapshot; // not needed again (40 MB)
   if (!vm) {
     disk = openDisk();
     vm = await createKernel({ ...options(disk), memoryMiB: test.memoryMiB ?? MEMORY_MIB });
@@ -124,35 +130,33 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
   const listener = await vm.spawn(...BRIDGE_LISTEN, { pty: false }); // (a restore ends the one that ran when the snapshot was taken)
   listener.stdout.cancel(); listener.stderr.cancel();
   if (test.workOnDisk) await vm.exec("mkdir", ["-p", WORK]);
-  // Freehand's settings. It is sent to the bridge for the Anthropic API, with a key it looks up under a name that
-  // holds only a placeholder (the launcher sets it; the bridge puts in the real key). Without a network there is
-  // no catalogue of models to fetch. The terminal is dark, so it need not ask. And the work folder is trusted up
-  // front: Freehand asks "do you trust the files in this folder?" at the first start in a folder and keeps the
-  // answer in this file, which is new on every load, so it would ask every time; the folder only holds what the
-  // user made and saved in this browser. (Trust decides whether its AGENTS.md and skills are read. Open with
-  // ?trust=ask to be asked.)
-  const config = {
-    provider: "anthropic", api_base: BRIDGE_URL, api_key_env: KEY_ENV,
-    model_catalog_url: null, theme: "dark",
-    ...(test.askTrust ? {} : { projects: { [WORK]: "trusted" } }),
-    ...test.settings,
-  };
-  if (!restored) await vm.exec("sh", ["-c", `mkdir -p ${CONFIG.replace(/\/[^/]*$/, "")} && cat > ${CONFIG}`], { input: JSON.stringify(config) }); // a restored Freehand has read it already
+  // Pi's settings. Its Anthropic provider is sent to the bridge, with a placeholder for a key (the bridge puts in
+  // the real one). The terminal is dark, so Pi need not find out. And the work folder is trusted up front: Pi asks
+  // before it loads extensions and settings that a folder brings along and keeps the answer in a file that is new
+  // on every load, so it would ask every time; the folder only holds what the user made and saved in this browser.
+  // (Open with ?trust=ask to be asked.) Without a network there is nothing to fetch from pi.dev (PI_OFFLINE: no
+  // check for a newer version, no newer list of models), and with no clipboard in the guest, text that is copied
+  // goes to the terminal, which hands it to the browser (PI_CLIPBOARD_OSC52).
+  const settings = { defaultProvider: "anthropic", defaultProjectTrust: test.askTrust ? "ask" : "always", theme: "dark", ...test.settings };
+  const models = { providers: { anthropic: { baseUrl: BRIDGE_URL, apiKey: PLACEHOLDER_KEY } } };
+  if (!restored) { // a restored Pi has read them already
+    for (const [name, value] of [["settings.json", settings], ["models.json", models]]) await vm.exec("sh", ["-c", `mkdir -p ${CONFIG} && cat > ${CONFIG}/${name}`], { input: JSON.stringify(value) });
+  }
   const kernelVersion = (await vm.exec("uname", ["-r"])).stdout.trim();
-  const agentEnv = { ...test.env };
+  const agentEnv = { PI_OFFLINE: "1", PI_CLIPBOARD_OSC52: "1", ...test.env };
 
   return {
     // start: "restored" when the machine was resumed from the snapshot, "booted" otherwise (note says why, if a snapshot was there)
     info: { agentVersion: diskImage?.agentVersion ?? "", kernelVersion, start: restored ? "restored" : "booted", note },
     setKey(value) { key = value; },
 
-    // Start a program on a terminal: a login shell when kind is "shell", otherwise Freehand. Both start in the work folder.
-    // Output goes to onOutput(bytes); onEnded() is called when it exits. The result says whether a running Freehand
+    // Start a program on a terminal: a login shell when kind is "shell", otherwise Pi. Both start in the work folder.
+    // Output goes to onOutput(bytes); onEnded() is called when it exits. The result says whether a running Pi
     // was taken over (resumed) instead of a new one started.
     async spawn(kind, { cols, rows }, onOutput, onEnded) {
       let proc = null, resumed = false;
       if (kind !== "shell" && warm) {
-        // Take over the Freehand that was running when the snapshot was taken. Its terminal is new, so first play
+        // Take over the Pi that was running when the snapshot was taken. Its terminal is new, so first play
         // what it had written; if the size differs it is told and draws its screen again.
         const { session, prelude } = warm;
         warm = null;
@@ -161,7 +165,7 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
           onOutput(prelude);
           resumed = true;
         } catch (err) {
-          console.warn(`unkernel-cc: the running Freehand could not be taken over (${err?.message ?? err}); starting it`);
+          console.warn(`unkernel-cc: the running Pi could not be taken over (${err?.message ?? err}); starting it`);
         }
       }
       proc ??= kind === "shell"
@@ -170,7 +174,7 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
       proc.output.pipeTo(new WritableStream({ write: onOutput })).catch(() => {});
       proc.ended.then(onEnded, onEnded);
       return {
-        resumed, // true: this is the Freehand from the snapshot, already at its input screen
+        resumed, // true: this is the Pi from the snapshot, already at its input screen
         write: (data) => { proc.write(data).catch(() => {}); },
         resize: (c, r) => proc.resize(c, r),
         kill: (signal) => proc.kill(signal), // e.g. "STOP" and "CONT" to pause and resume
@@ -196,45 +200,61 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
 
     stats: () => ({ disk: { ...disk.stats, chunks: disk.chunkCount } }),
 
-    // For scripts/mkdisk.mjs: start Freehand, wait until it sits idle at its input screen, then save the machine
-    // and stop it. Returns the snapshot container (snapshot.mjs). The machine cannot be used afterwards.
-    // settleMs: how long to let Freehand run at its input screen first. Its launcher loads the Anthropic library
-    // beside the start (12 s of the guest's CPU, see scripts/freehand-launch.py), and the snapshot waits for that:
-    // whatever is finished here is not repeated in every session.
-    // progress(text) is called once a second while waiting.
+    // For scripts/mkdisk.mjs: start Pi, have it answer one prompt, wait until it sits idle at its input screen,
+    // then save the machine and stop it. Returns the snapshot container (snapshot.mjs). The machine cannot be used
+    // afterwards.
+    // The prompt is a rehearsal. Pi loads the code for a request when the first one is made and Node compiles what
+    // runs often, so a Pi that has done nothing yet sends its first prompt after 1.2 s, uses twice the CPU for the
+    // first reply and takes 110 ms to show the first key. A made-up reply (it asks for a command, then answers in
+    // Markdown), some typing and a new session leave all of that done in the saved machine, with no conversation.
+    // settleMs: how long to let Pi run at its input screen at least. progress(text) is called once a second while waiting.
     async snapshot({ buildId, deflate, cols = 120, rows = 40, timeoutMs = 180_000, settleMs = 5_000, progress = () => {} }) {
-      listener.kill?.(); // it would not survive the restore; a new one is started then
+      rehearsal = rehearsalApi();
       const chunks = [];
-      let bytes = 0, last = performance.now(), ended = false;
-      const proc = await vm.spawn(AGENT, [], { cwd: WORK, cols, rows, env: agentEnv, detachable: true, detachTimeout: 24 * 3600 * 1000 });
+      let bytes = 0, last = performance.now(), ended = false, seen = "";
+      // The prompt is given as an argument, not typed: a typed one would stay in the list that the up arrow goes through.
+      const proc = await vm.spawn(AGENT, [REHEARSAL_PROMPT], { cwd: WORK, cols, rows, env: agentEnv, detachable: true, detachTimeout: 24 * 3600 * 1000 });
       const decoder = new TextDecoder("latin1");
       proc.output.pipeTo(new WritableStream({ write(chunk) {
         const text = decoder.decode(chunk);
         chunks.push(chunk.slice()); bytes += chunk.length;
-        // Freehand refreshes its screen eight times a second, and with nothing new that is a few control sequences
-        // (cursor off and on). Only output with something to see in it counts as its last.
-        if (/\S/.test(text.replace(CONTROL_SEQUENCES, ""))) last = performance.now();
+        // Only output with something to see in it counts as its last (not a cursor that is moved or hidden).
+        const shown = text.replace(CONTROL_SEQUENCES, "");
+        if (/\S/.test(shown)) last = performance.now();
+        seen = (seen + shown).slice(-4000);
         // There is no terminal here to answer a question about itself, so answer as xterm.js would.
         if (text.includes(DEVICE_ATTRIBUTES_QUERY)) proc.write(DEVICE_ATTRIBUTES_ANSWER).catch(() => {});
       } })).catch(() => {});
       proc.ended.then(() => { ended = true; }, () => { ended = true; });
-      // The input screen is there once a screenful has been written and nothing new has been drawn for a while.
       const start = performance.now();
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const waitFor = async (done, what) => {
         while (!(await done())) {
-          const seen = () => `${bytes} bytes written, the last ${((performance.now() - last) / 1000).toFixed(1)} s ago, ending with ${JSON.stringify(new TextDecoder().decode(chunks.at(-1) ?? new Uint8Array(0)).slice(-200))}`;
-          if (ended) throw new Error(`Freehand exited before ${what} (${seen()})`);
-          if (performance.now() - start > timeoutMs) throw new Error(`Freehand did not reach ${what} in time (${seen()})`);
+          const state = () => `${bytes} bytes written, the last ${((performance.now() - last) / 1000).toFixed(1)} s ago, ${calls[1]} of ${calls[0]} API calls ended, ending with ${JSON.stringify(seen.slice(-200))}`;
+          if (ended) throw new Error(`Pi exited before ${what} (${state()})`);
+          if (performance.now() - start > timeoutMs) throw new Error(`Pi did not reach ${what} in time (${state()})`);
           await sleep(100);
         }
       };
-      const quiet = () => bytes >= 1000 && performance.now() - last > 3000;
-      await waitFor(quiet, "its input screen");
-      // Then let it settle: until the launcher has loaded the Anthropic library, for the time above, and until it
-      // has used next to no CPU for five seconds in a row.
+      // Something has been drawn and nothing new for a while: Pi waits for input.
+      const quiet = (ms = 3000) => bytes >= 1000 && performance.now() - last > ms;
+      // The rehearsal: two API calls (one answered with a command to run, one with text), then the input screen again.
+      await waitFor(() => calls[1] >= 2 && calls[0] === calls[1] && quiet(1500), "the end of its first reply");
+      rehearsal = null;
+      for (const key of [...REHEARSAL_KEYS, ...Array.from(REHEARSAL_KEYS, () => "\x7f")]) { await proc.write(key); await sleep(60); }
+      // A new session: the conversation is gone from the screen and from what the next request would carry.
+      await proc.write("/new"); await sleep(500); await proc.write("\r");
+      await waitFor(() => NEW_SESSION.test(seen), "a new session after the rehearsal");
+      await vm.exec("rm", ["-rf", `${CONFIG}/sessions`]); // the rehearsal is not a session to come back to
+      listener.kill?.(); // it would not survive the restore; a new one is started then
+      // Have it draw its whole screen, which it does when its terminal changes size: that, and not all it has
+      // written since it started, is what a terminal is shown first after a restore (snapshot.mjs).
+      const redrawn = async () => { const from = bytes; await waitFor(() => bytes > from && performance.now() - last > 800, "its screen drawn again"); };
+      await proc.resize(cols, rows - 1); await redrawn();
+      const whole = chunks.length;
+      await proc.resize(cols, rows); await redrawn();
+      // Then let it settle: for the time above, and until it has used next to no CPU for five seconds in a row.
       const shown = performance.now();
-      await waitFor(async () => (await vm.exec("test", ["-e", WARM_MARK])).exitCode === 0, "the end of its warm-up");
       const pid = (await vm.exec("sh", ["-c", `for d in /proc/[0-9]*; do [ "$(cat $d/comm 2>/dev/null)" = ${AGENT} ] && echo \${d#/proc/}; done`])).stdout.trim().split("\n")[0]; // (BusyBox's pgrep -x does not go by this name)
       if (!pid) throw new Error(`no process named ${AGENT} in the guest`);
       const cpuSeconds = async () => { // user + system time of the process so far
@@ -256,13 +276,13 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
       for (let attempt = 0; !saved; attempt++) { // refused while a request to the work folder is in flight: try again
         try { saved = await vm.snapshot({ stop: true }); } catch (err) { if (attempt >= 5) throw err; await new Promise((r) => setTimeout(r, 500)); }
       }
-      return packSnapshot({ meta: { buildId, cols, rows }, prelude: terminalPrelude(chunks), state: encodeSnapshot(saved), deflate });
+      return packSnapshot({ meta: { buildId, cols, rows }, prelude: terminalPrelude(chunks.slice(0, whole), chunks.slice(whole)), state: encodeSnapshot(saved), deflate });
     },
   };
 }
 
 // The long part of resuming a snapshot, which needs neither the kernel nor the disk: unpack the container and
-// inflate the saved machine (about 290 MB). The page has this done while it is still loading (early.mjs, worker.mjs).
+// inflate the saved machine (about 190 MB). The page has this done while it is still loading (early.mjs, worker.mjs).
 export async function prepareSnapshot(bytes) {
   const saved = unpackSnapshot(bytes);
   const prelude = saved.prelude.slice();
@@ -282,14 +302,53 @@ const inflated = async (part) => { const bytes = await part; return bytes[0] ===
 
 // The guest's memory. A snapshot fixes it: the page resumes with what the snapshot was taken with.
 const MEMORY_MIB = 2048;
-// The command that starts Freehand (the launcher that scripts/mkdisk.mjs installs from scripts/freehand-launch.py),
-// its settings file, the environment variable under which it looks up its key (set by the launcher, to a
-// placeholder) and the file with which the launcher says that its warm-up is over.
-const AGENT = "freehand";
+// The command that starts Pi (scripts/mkdisk.mjs installs it; its process goes by the same name), the folder with
+// its settings, and what stands in its settings for the API key.
+const AGENT = "pi";
 const CONTROL_SEQUENCES = /\x1b\[[0-9;?<=>]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][0-9A-B]|\x1b[=>78]/g; // in terminal output: CSI, OSC, character sets, keypad and cursor saves
-const CONFIG = "/home/user/.freehand/config.json";
-const KEY_ENV = "UNKERNEL_CC_KEY";
-const WARM_MARK = "/tmp/unkernel-cc-warm";
+const CONFIG = "/home/user/.pi/agent";
+const PLACEHOLDER_KEY = "placeholder";
+// The rehearsal before the machine is saved (snapshot() above): the prompt (the mock API answers "mock-tool: x"
+// with a request to run x), the keys typed and deleted again afterwards, and what Pi says once /new has taken effect.
+const REHEARSAL_PROMPT = "mock-tool: echo ready";
+const REHEARSAL_KEYS = "The quick brown fox jumps over the lazy dog 0123456789 日本語の入力を試します。";
+const NEW_SESSION = /New\s*session\s*started/;
+const REHEARSAL_REPLY = `## Rehearsal
+
+This reply is never shown: it only has Pi draw what a reply is **usually** made of, with \`code\`, *emphasis* and a [link](https://example.com/).
+
+1. A list with numbers
+2. and a second item
+
+- A list without
+- and \`another\` item
+
+\`\`\`js
+export function answer(a, b = 7) {
+  return a * b; // 42
+}
+\`\`\`
+
+\`\`\`python
+def answer(a: int, b: int = 7) -> int:
+    return a * b
+\`\`\`
+
+\`\`\`bash
+for f in *.txt; do echo "$f"; done
+\`\`\`
+
+| Column | Value |
+| --- | --- |
+| one | 1 |
+| two | 2 |
+
+> A quotation, and a last paragraph of plain text that is long enough to be wrapped at the edge of the screen, as most paragraphs of a reply are.
+`;
+const rehearsalApi = () => {
+  const pieces = REHEARSAL_REPLY.match(/[\s\S]{1,6}/g);
+  return mockApi({ deltas: pieces.length, intervalMs: 12, words: (i) => pieces[i] });
+};
 // Fills all but 32 MB of the guest's free memory with zeros (a file in memory), and frees it again.
 const ZERO_FREE_MEMORY = `sync; echo 3 > /proc/sys/vm/drop_caches
 free=$(awk '/^MemFree/ { print int($2 / 1024) }' /proc/meminfo)
@@ -297,5 +356,5 @@ free=$(awk '/^MemFree/ { print int($2 / 1024) }' /proc/meminfo)
 mkdir -p /tmp/zero && mount -t tmpfs -o size=$((free - 32))m none /tmp/zero || exit 0
 dd if=/dev/zero of=/tmp/zero/fill bs=1M 2>/dev/null
 umount /tmp/zero; rmdir /tmp/zero`;
-// How the Freehand disk of one build is named in a snapshot (LazyDisk.snapshotState, and the build's disk device).
+// How the Pi disk of one build is named in a snapshot (LazyDisk.snapshotState, and the build's disk device).
 export const diskIdentity = (buildId) => `unkernel-cc:disk:${buildId}`;

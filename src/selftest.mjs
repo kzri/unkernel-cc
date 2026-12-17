@@ -5,8 +5,8 @@
 
 // Screen text without styling. Spaces are sometimes drawn as cursor moves, so patterns should allow them to be missing.
 const plain = (s) => s.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[()][0-9A-B]/g, "");
-const REJECTED = /didnotaccepttheAPIkey/; // what Freehand says of a 401, as screen() gives it
-const INPUT_SCREEN = /Ask\s*anything/; // in Freehand's input field while it is empty: it is ready for input
+const REJECTED = /Error:401.*authentication_error/; // what Pi shows of a 401, as screen() gives it
+const INPUT_SCREEN = /\/\s*commands/; // in the key hints under Pi's name, which it draws with its input field: it is ready for input
 
 export async function runSelftest(suite, app) {
   const { $, sleep } = app;
@@ -20,9 +20,9 @@ export async function runSelftest(suite, app) {
     while (performance.now() - t < ms) { if (re.test(out[which].slice(from))) return performance.now() - t; await sleep(20); }
     return NaN;
   };
-  // What a terminal shows now, without any white space (Freehand wraps lines where it sees fit). Freehand draws only
-  // the cells that change, so what it writes is not the text that ends up on its screen: text that was there before
-  // in the same place is never written again. Whatever is not new on a blank part of the screen is looked for here.
+  // What a terminal shows now, without any white space (Pi wraps lines where it sees fit). Pi draws only the lines
+  // that change, so what it writes is not the text that ends up on its screen: a line that was there before is not
+  // written again. Whatever is not new on a blank part of the screen is looked for here.
   const screen = (which) => { const b = app.terms[which].buffer.active; let text = ""; for (let y = 0; y < b.length; y++) text += b.getLine(y)?.translateToString(true) ?? ""; return text.replace(/\s+/g, ""); };
   const untilScreen = async (which, re, ms) => { const t = performance.now(); while (performance.now() - t < ms) { if (re.test(screen(which))) return performance.now() - t; await sleep(20); } return NaN; };
   // The mock numbers each reply with the length of the conversation, and older replies stay on the screen,
@@ -55,19 +55,19 @@ export async function runSelftest(suite, app) {
       // Startup behind the key screen
       const toInput = await ready();
       timings.pageOpenToInput = performance.now() - 0;
-      check("Linux runs in a Worker and Freehand reaches its input screen", Number.isFinite(toInput), `mode ${app.machine.mode}`);
+      check("Linux runs in a Worker and Pi reaches its input screen", Number.isFinite(toInput), `mode ${app.machine.mode}`);
       const { start, note } = app.machine.info;
-      if (app.params.get("start") === "cold") check("asked to start cold: the machine boots and Freehand is started", start === "booted", start);
+      if (app.params.get("start") === "cold") check("asked to start cold: the machine boots and Pi is started", start === "booted", start);
       else check("a snapshot in the build is resumed (or there is none)", note === "", `${start}; ${note}`);
-      check("Freehand does not ask whether the work folder is trusted", !/trust\s*the\s*files/.test(out.agent));
+      check("Pi does not ask whether the work folder is trusted", !/trust/i.test(out.agent));
       if (start === "restored" && app.machine.mode === "worker") check("the snapshot went to the worker while the page was still loading", app.timeline.earlySent < app.timeline.scriptStart, `handed over at ${Math.round(app.timeline.earlySent)} ms, page script at ${Math.round(app.timeline.scriptStart)} ms`);
-      if (start === "restored") check("a resumed Freehand is ready as soon as it is taken over", app.timeline.agentReady - app.timeline.launched < 100, `${Math.round(app.timeline.agentReady - app.timeline.launched)} ms after the launch`);
+      if (start === "restored") check("a resumed Pi is ready as soon as it is taken over", app.timeline.agentReady - app.timeline.launched < 100, `${Math.round(app.timeline.agentReady - app.timeline.launched)} ms after the launch`);
       for (const t = performance.now(); performance.now() - t < 3000 && !/Ready/.test($("boot").textContent);) await sleep(50);
       check("startup progress reports Ready once the input screen is drawn", /Ready/.test($("boot").textContent), $("boot").textContent);
       const steps = [...$("boot-steps").children];
       check("every step of the startup is marked done", $("system").dataset.state === "done" && steps.length === 4 && steps.every((li) => li.classList.contains("done") && !li.classList.contains("now")), steps.map((li) => `${li.textContent}:${li.className}`).join(" "));
-      check("the key screen says what is running and how long it took", /Freehand \d+\.\d+\.\d+Linux \d+\.[^ ]+(Resumed|Started) in \d+\.\d s/.test($("boot-facts").textContent), $("boot-facts").textContent);
-      check("versions are shown in the status bar", /Freehand \d+\.\d+\.\d+ . Linux \d+\./.test($("st-version").textContent), $("st-version").textContent);
+      check("the key screen says what is running and how long it took", /Pi \d+\.\d+\.\d+Linux \d+\.[^ ]+(Resumed|Started) in \d+\.\d s/.test($("boot-facts").textContent), $("boot-facts").textContent);
+      check("versions are shown in the status bar", /Pi \d+\.\d+\.\d+ . Linux \d+\./.test($("st-version").textContent), $("st-version").textContent);
       // Entering the key
       $("key").value = "  sk-ant-selftest\n"; $("remember").checked = false;
       $("key-form").requestSubmit();
@@ -91,25 +91,25 @@ export async function runSelftest(suite, app) {
       check("the status bar reports the API call", /API 200 in .+ request/.test($("st-api").textContent), $("st-api").textContent);
       check("and draws a bar for each call", $("st-api-spark").children.length >= 1 && $("st-api-spark").children.length <= 16 && visible("st-api-spark"), `${$("st-api-spark").children.length} bars`);
       check("once there is a conversation, the browser asks before the tab is closed", asksBeforeLeaving());
-      // The tool loop: the mock asks for a shell command, Freehand runs it (it needs bash for that) and reports back
+      // The tool loop: the mock asks for a shell command, Pi runs it (it needs bash for that) and reports back
       const seen = replyId();
       app.agent.write("mock-tool: echo $((6*7)) > tool.txt"); await sleep(300); app.agent.write("\r");
       const looped = await untilReply(seen, 90000);
       const made = await app.machine.exec("cat tool.txt 2>&1");
-      check("Freehand runs a shell command when the model asks for one", Number.isFinite(looped) && made === "42", made);
+      check("Pi runs a shell command when the model asks for one", Number.isFinite(looped) && made === "42", made);
       await sleep(900);
       check("the file it wrote appears in the list", [...$("tree").querySelectorAll(".row .name")].some((n) => n.textContent === "tool.txt"));
       await app.machine.exec("rm -f tool.txt");
       // Exit and restart
       app.agent.kill(); await sleep(1500);
-      check("when Freehand exits, a Restart prompt is shown", visible("ended") && $("st-state").dataset.state === "ended");
+      check("when Pi exits, a Restart prompt is shown", visible("ended") && $("st-state").dataset.state === "ended");
       const before = out.agent.length;
       $("again").click();
-      check("Restart starts Freehand again", Number.isFinite(await until("agent", INPUT_SCREEN, 60000, before)) && !visible("ended"));
+      check("Restart starts Pi again", Number.isFinite(await until("agent", INPUT_SCREEN, 60000, before)) && !visible("ended"));
     }
 
     else if (suite === "gate") { // the key screen once everything behind it is ready (also used for screenshots)
-      check("Freehand is ready behind the key screen", Number.isFinite(await ready()) && visible("gate"));
+      check("Pi is ready behind the key screen", Number.isFinite(await ready()) && visible("gate"));
       check("a snapshot in the build is resumed (or there is none)", app.machine.info.note === "", `${app.machine.info.start}; ${app.machine.info.note}`);
       if (app.params.get("early") === "0") check("without the early start, the page hands everything to the worker itself", app.timeline.earlyStart === undefined && app.machine.mode === "worker", `mode ${app.machine.mode}`);
       await waitFor(() => /Ready/.test($("boot").textContent));
@@ -118,13 +118,13 @@ export async function runSelftest(suite, app) {
     }
 
     else if (suite === "demo") { // a populated work screen, for screenshots (&view=<path> opens a file, &title=<text> sets a session title, &side=hidden hides the right column)
-      check("Freehand is ready", Number.isFinite(await ready()));
+      check("Pi is ready", Number.isFinite(await ready()));
       await start();
       await app.machine.exec("mkdir -p src tests docs && printf 'def answer():\\n    return 6 * 7\\n\\n\\nif __name__ == \"__main__\":\\n    print(answer())\\n' > src/main.py && printf 'from src.main import answer\\n\\n\\ndef test_answer():\\n    assert answer() == 42\\n' > tests/test_main.py && printf '# demo\\n\\nA small project.\\n' > README.md && printf '# Notes\\n' > docs/notes.md");
       await shellRun("ls -la && echo listed-$((1+1))", /listed-2/);
       await sleep(1200);
       if (app.params.get("view")) { await app.openFile(app.params.get("view")); await sleep(300); }
-      if (app.params.get("title")) { app.terms.agent.write(`\x1b]0;\u2733 ${app.params.get("title")}\x07`); app.terms.agent.options.linkHandler.hover(new MouseEvent("mousemove"), "https://microsoft.github.io/FreeHand/"); await sleep(200); }
+      if (app.params.get("title")) { app.terms.agent.write(`\x1b]0;\u03c0 - ${app.params.get("title")} - work\x07`); app.terms.agent.options.linkHandler.hover(new MouseEvent("mousemove"), "https://pi.dev/"); await sleep(200); }
       if (app.params.get("side") === "hidden") { $("side-toggle").click(); await sleep(600); }
       check("the work folder is listed", rows().length >= 7, rows().join(" "));
     }
@@ -139,15 +139,15 @@ export async function runSelftest(suite, app) {
       check("no response: the reason is shown and Start without checking is offered", visible("skip") && /Failed to fetch/.test($("msg").textContent), $("msg").textContent);
       $("key").value = "invalid-selftest-key"; $("key-form").requestSubmit(); await sleep(2000);
       check("a rejected key keeps the key screen", visible("gate") && /rejected/.test($("msg").textContent), $("msg").textContent);
-      check("Freehand is ready", Number.isFinite(await ready()));
+      check("Pi is ready", Number.isFinite(await ready()));
       await start();
       const calls = app.bridgeLog.length;
       app.agent.write("say pong"); await sleep(300);
       const sent = performance.now(); app.agent.write("\r");
       while (app.bridgeLog.length === calls && performance.now() - sent < 60000) await sleep(20);
       timings.enterToApi = app.bridgeLog.length > calls ? app.bridgeLog[calls].at - sent : NaN;
-      check("Freehand's request reaches api.anthropic.com from a page opened from disk", app.bridgeLog[calls]?.status === 401, JSON.stringify(app.bridgeLog[calls] ?? null));
-      check("Freehand reports the rejected key", Number.isFinite(await untilScreen("agent", REJECTED, 30000)));
+      check("Pi's request reaches api.anthropic.com from a page opened from disk", app.bridgeLog[calls]?.status === 401, JSON.stringify(app.bridgeLog[calls] ?? null));
+      check("Pi reports the rejected key", Number.isFinite(await untilScreen("agent", REJECTED, 30000)));
       await sleep(300);
       check("the status bar flags the failed call", $("st-api").classList.contains("warn") && /API 401/.test($("st-api").textContent), $("st-api").textContent);
     }
@@ -158,7 +158,7 @@ export async function runSelftest(suite, app) {
       check("the key screen says where the key goes, and nowhere names another place", $("key-hint").textContent.includes(`sent only to ${host}.`) && document.querySelector('label[for="key"]').textContent === "API key" && !/anthropic\.com/.test($("gate").textContent), `${document.querySelector('label[for="key"]').textContent} | ${$("key-hint").textContent}`);
       $("key").value = "sk-not-the-key"; $("remember").checked = false; $("key-form").requestSubmit();
       check("a key the gateway does not know keeps the key screen", await waitFor(() => /rejected/.test($("msg").textContent), 8000) && visible("gate"), $("msg").textContent);
-      check("Freehand is ready", Number.isFinite(await ready()));
+      check("Pi is ready", Number.isFinite(await ready()));
       $("key").value = app.params.get("key"); $("key-form").requestSubmit();
       check("the gateway's key is accepted", await waitFor(() => !visible("gate"), 10000), $("msg").textContent);
       const calls = app.bridgeLog.length;
@@ -168,8 +168,8 @@ export async function runSelftest(suite, app) {
       check("a prompt is answered through the gateway", Number.isFinite(reply) && made.some((e) => e.status === 200 && e.path.startsWith("/v1/messages")), made.map((e) => `${e.method} ${e.path.split("?")[0]} ${e.status}`).join(", "));
       const seen = await (await fetch(`${app.api}/_seen`)).json(); // what the stand-in gateway was sent
       const messages = seen.filter((r) => r.path.startsWith("/v1/messages"));
-      check("the gateway got Freehand's requests under the address the page was built with", messages.length > 0 && messages.every((r) => r.accepted && r.version), JSON.stringify(messages[0] ?? null));
-      // (Freehand asks for the gateway's models too, with another limit. Nothing sent to a gateway declares a browser.)
+      check("the gateway got Pi's requests under the address the page was built with", messages.length > 0 && messages.every((r) => r.accepted && r.version), JSON.stringify(messages[0] ?? null));
+      // (Pi asks for the gateway's models too, with another limit. Nothing sent to a gateway declares a browser.)
       const checks = seen.filter((r) => r.path === "/v1/models?limit=1"); // the page's own checks of a key
       check("the key went as a bearer token, never in Anthropic's own header", seen.length >= 3 && seen.every((r) => r.authorization === "Bearer" && !r.xApiKey && !r.browserHeader) && checks.length === 2 && seen.filter((r) => !r.accepted).length === 1, JSON.stringify(seen.map((r) => [r.path.split("?")[0], r.authorization, r.accepted, r.xApiKey, r.browserHeader])));
       check("the work screen names the gateway", document.querySelector(".chip.gateway")?.textContent === host && $("st-api").dataset.tip.includes(host) && /API 200 in/.test($("st-api").textContent), `${document.querySelector(".chip.gateway")?.textContent} | ${$("st-api").textContent}`);
@@ -192,7 +192,7 @@ export async function runSelftest(suite, app) {
       check("double-click resets the divider", Math.abs(share() - 30) < 1, share().toFixed(1));
       const wide = app.terms.agent.cols;
       $("side-toggle").click(); await sleep(400);
-      check("Hide panel gives Freehand the whole width", !visible("side") && app.terms.agent.cols > wide * 1.3 && $("side-toggle").textContent === "Show panel", `${wide} -> ${app.terms.agent.cols} columns`);
+      check("Hide panel gives Pi the whole width", !visible("side") && app.terms.agent.cols > wide * 1.3 && $("side-toggle").textContent === "Show panel", `${wide} -> ${app.terms.agent.cols} columns`);
       check("that is remembered too", JSON.parse(localStorage.getItem("unkernel-cc:layout") ?? "{}").sideHidden === true);
       $("side-toggle").click(); await sleep(400);
       check("Show panel brings the files and the shell back", visible("side") && app.terms.agent.cols === wide && app.terms.shell.cols > 10, `${app.terms.agent.cols} columns, shell ${app.terms.shell.cols}`);
@@ -211,17 +211,17 @@ export async function runSelftest(suite, app) {
       check("the shell runs commands in the work folder", Number.isFinite(await shellRun("pwd; echo SHELL-$((6*7))", /\/home\/user\/work[\s\S]*SHELL-42/)));
       const before = out.shell.length; app.shell.write("exit\n"); await sleep(1500);
       check("the shell is reopened after exit", !!app.shell && Number.isFinite(await shellRun("echo BACK-$((1+1))", /BACK-2/)), `${out.shell.length - before} bytes since exit`);
-      check("Freehand runs alongside", Number.isFinite(await until("agent", INPUT_SCREEN, 60000)));
+      check("Pi runs alongside", Number.isFinite(await until("agent", INPUT_SCREEN, 60000)));
       localStorage.removeItem("unkernel-cc:layout");
     }
 
     else if (suite === "terminal") { // what a program asks of its terminal: the clipboard, links, the title
-      check("Freehand is ready", Number.isFinite(await ready()));
+      check("Pi is ready", Number.isFinite(await ready()));
       await start(); await sleep(500);
       stubClipboard(); stubOpen();
       const write = (term, data) => new Promise((done) => app.terms[term].write(data, done));
       const b64 = (text) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
-      // The clipboard (OSC 52). Freehand sends this when text is selected with the mouse and copied.
+      // The clipboard (OSC 52). Pi sends this when text is selected with the mouse and copied.
       await write("agent", `\x1b]52;c;${b64("héllo wörld")}\x07`); await sleep(200);
       check("a program can set the clipboard, and the status bar says so", copied.at(-1) === "héllo wörld" && /Copied 11 characters/.test($("st-note").textContent), `${JSON.stringify(copied)}; ${$("st-note").textContent}`);
       await write("shell", `\x1b]52;c;${b64("from the shell")}\x1b\\`); await sleep(200);
@@ -246,20 +246,21 @@ export async function runSelftest(suite, app) {
       // The title (OSC 0): a program may name the window after what it is doing, with a mark in front.
       await write("agent", "\x1b]0;\u2733 Fix the login bug\x07"); await sleep(100);
       check("the tab takes the title a program sets", document.title === "\u2733 Fix the login bug · unkernel-cc", document.title);
-      check("the topic is shown above Freehand, without the mark", $("agent-title").textContent === "Fix the login bug", $("agent-title").textContent);
-      await write("agent", "\x1b]0;\u2733 Freehand\x07"); await sleep(100);
-      check("the plain name is not repeated there", $("agent-title").textContent === "" && document.title === "\u2733 Freehand · unkernel-cc", `${$("agent-title").textContent}|${document.title}`);
+      check("the topic is shown above Pi, without the mark", $("agent-title").textContent === "Fix the login bug", $("agent-title").textContent);
+      await write("agent", "\x1b]0;\u03c0 - Fix the login bug - work\x07"); await sleep(100);
+      check("so is the name of Pi's session", $("agent-title").textContent === "Fix the login bug", $("agent-title").textContent);
+      await write("agent", "\x1b]0;\u03c0 - work\x07"); await sleep(100);
+      check("the title of a session without a name is not repeated there", $("agent-title").textContent === "" && document.title === "\u03c0 - work · unkernel-cc", `${$("agent-title").textContent}|${document.title}`);
       check("the terminals let Option (Shift elsewhere) select text while a program tracks the mouse", app.terms.agent.options.macOptionClickForcesSelection === true);
-      check("Freehand is told of the mouse moving only while a button is held", app.terms.agent.modes.mouseTrackingMode === "drag", app.terms.agent.modes.mouseTrackingMode);
-      // A file dropped on Freehand: uploaded, and its path put into the prompt
+      // A file dropped on Pi: uploaded, and its path put into the prompt
       const dropped = new DataTransfer();
       dropped.items.add(new File(["dropped\n"], "drop me.txt"));
       const from = out.agent.length;
       $("agent-pane").dispatchEvent(new DragEvent("dragenter", { dataTransfer: dropped, bubbles: true, cancelable: true }));
-      check("dragging a file over Freehand shows where it will go", visible("agent-drop"), $("agent-drop").textContent);
+      check("dragging a file over Pi shows where it will go", visible("agent-drop"), $("agent-drop").textContent);
       $("agent-pane").dispatchEvent(new DragEvent("drop", { dataTransfer: dropped, bubbles: true, cancelable: true }));
       const named = await until("agent", /drop\\?\s*me\.txt/, 8000, from);
-      check("a file dropped on Freehand is uploaded and named in the prompt", Number.isFinite(named) && (await app.machine.exec("cat 'drop me.txt'")) === "dropped" && !visible("agent-drop"), out.agent.slice(from).trim().slice(-160));
+      check("a file dropped on Pi is uploaded and named in the prompt", Number.isFinite(named) && (await app.machine.exec("cat 'drop me.txt'")) === "dropped" && !visible("agent-drop"), out.agent.slice(from).trim().slice(-160));
       await app.machine.exec("rm -f 'drop me.txt'");
     }
 
@@ -393,15 +394,15 @@ export async function runSelftest(suite, app) {
       sessionStorage.clear();
     }
 
-    else if (suite === "pause") { // pausing Freehand while the tab is hidden (run with ?pauseAfter=600)
-      check("Freehand is ready", Number.isFinite(await ready()));
+    else if (suite === "pause") { // pausing Pi while the tab is hidden (run with ?pauseAfter=600)
+      check("Pi is ready", Number.isFinite(await ready()));
       await start(); await sleep(1500);
       const hide = (hidden) => { Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden }); document.dispatchEvent(new Event("visibilitychange")); };
       const echoes = async (ch) => { const from = out.agent.length; app.agent.write(ch); return Number.isFinite(await until("agent", new RegExp(ch), 2500, from)); };
       check("a key is echoed while visible", await echoes("q"));
       app.agent.write("\x7f"); await sleep(16000); // idle long enough to count as idle
       hide(true); await sleep(2500);
-      check("hidden and idle: Freehand is paused", app.status.paused && $("st-state").dataset.state === "paused", $("st-state-text").textContent);
+      check("hidden and idle: Pi is paused", app.status.paused && $("st-state").dataset.state === "paused", $("st-state-text").textContent);
       check("paused: keys are not processed", !(await echoes("w")));
       hide(false); await sleep(300);
       check("visible again: it resumes and catches up", !app.status.paused && Number.isFinite(await until("agent", /w/, 5000, out.agent.length - 200)) && $("st-state").dataset.state === "ready");
@@ -412,7 +413,7 @@ export async function runSelftest(suite, app) {
       check("hidden while a reply is streaming: not paused", !app.status.paused);
       check("the reply completes in the background", Number.isFinite(await untilReply(0, 60000)));
       hide(false); await sleep(500);
-      // Nor while a command runs: no request is in flight then, but Freehand keeps drawing its progress line
+      // Nor while a command runs: no request is in flight then, but Pi keeps drawing its progress line
       const seen = replyId();
       app.agent.write("mock-tool: sleep 12; echo done > slept.txt"); await sleep(300); app.agent.write("\r"); await sleep(4000);
       hide(true);
@@ -426,7 +427,7 @@ export async function runSelftest(suite, app) {
 
     else if (suite === "perf") { // measurements, not checks
       const toInput = await ready();
-      check("Freehand reaches its input screen", Number.isFinite(toInput));
+      check("Pi reaches its input screen", Number.isFinite(toInput));
       timings.pageOpenToInput = performance.now();
       await start(); await sleep(2500);
       const echo = [];

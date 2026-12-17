@@ -3,13 +3,15 @@
 //
 //  host:   createKernel({ commands: { "api-bridge": apiBridge({ getKey }) } })
 //  guest:  nc -lk -s 127.0.0.1 -p 8080 -e /run/kw/bin/api-bridge      (the host function is called once per connection)
-//            (Freehand is told so in its settings: "api_base": "http://127.0.0.1:8080")
+//            (Pi is told so in its settings: the "baseUrl" of its provider is "http://127.0.0.1:8080")
 //
 // The API key is added on the host. The guest only needs a placeholder; the real key never enters it.
 // upstream is api.anthropic.com or, with gateway: true, a gateway that speaks the same API (src/api.mjs).
 import { ANTHROPIC, browserHeaders, keyHeaders } from "./api.mjs";
 
-const DROP_REQUEST = ["host", "connection", "content-length", "transfer-encoding", "accept-encoding", "keep-alive", "expect", "user-agent", "origin", "referer"];
+// Not passed on from the guest: what belongs to its own connection, and its word that it is a browser calling
+// Anthropic (Pi says so on every call; the host says it where it is true).
+const DROP_REQUEST = ["host", "connection", "content-length", "transfer-encoding", "accept-encoding", "keep-alive", "expect", "user-agent", "origin", "referer", "anthropic-dangerous-direct-browser-access"];
 const REASON = { 200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 413: "Payload Too Large", 429: "Too Many Requests", 500: "Internal Server Error", 529: "Overloaded" };
 const DROP_RESPONSE = ["content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive"];
 
@@ -106,10 +108,10 @@ export function apiBridge({ upstream = ANTHROPIC, gateway = false, getKey = () =
 export const BRIDGE_LISTEN = ["nc", ["-lk", "-s", "127.0.0.1", "-p", "8080", "-e", "/run/kw/bin/api-bridge"]];
 export const BRIDGE_URL = "http://127.0.0.1:8080";
 
-// A mock API for measurements: returns a streaming response of the real shape at a fixed pace (no key, no network).
-// The agent's own loop gets a long response (deltas chunks, intervalMs apart, a paragraph every twelve: Freehand
-// shows a reply a paragraph at a time); its helper calls (Freehand names a session with one) get a short one.
-export function mockApi({ deltas = 300, intervalMs = 25 } = {}) {
+// A mock API for tests and measurements: returns a streaming response of the real shape at a fixed pace (no key, no
+// network). A request of the agent's own loop (one that offers tools) gets a long response: deltas chunks,
+// intervalMs apart, a paragraph every twelve, or what words(i) gives for each. Any other request gets a short one.
+export function mockApi({ deltas = 300, intervalMs = 25, words = null } = {}) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const enc = new TextEncoder();
   const ev = (o) => enc.encode(`event: ${o.type}\ndata: ${JSON.stringify(o)}\n\n`);
@@ -123,8 +125,7 @@ export function mockApi({ deltas = 300, intervalMs = 25 } = {}) {
     const base = { id: `msg_mock${++replies}`, type: "message", role: "assistant", model: body.model ?? "mock" };
     const usage = { input_tokens: 10, output_tokens: 1 };
     if (!body.stream) return json({ ...base, content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", stop_sequence: null, usage });
-    const system = typeof body.system === "string" ? body.system : (body.system ?? []).map((b) => b.text ?? "").join("\n");
-    const main = /You are a coding agent/.test(system); // the first words of Freehand's prompt for its loop
+    const main = (body.tools?.length ?? 0) > 0;
     const n = main ? deltas : 3;
     const id = body.messages?.length ?? 0; // the reply carries the length of the conversation, so a test can tell replies apart on screen (1, 3, 5, ...)
     // A prompt of the form "mock-tool: <command>" is answered with a request to run that command with the bash tool,
@@ -146,7 +147,7 @@ export function mockApi({ deltas = 300, intervalMs = 25 } = {}) {
         c.enqueue(ev({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }));
         for (let i = 0; i < n; i++) {
           await sleep(intervalMs);
-          c.enqueue(ev({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: `r${id}w${i} ${i % 12 === 11 ? "\n\n" : ""}` } }));
+          c.enqueue(ev({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: words && main ? words(i) : `r${id}w${i} ${i % 12 === 11 ? "\n\n" : ""}` } }));
         }
         c.enqueue(ev({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: `\n\nEND-OF-MOCK-${id}` } }));
         c.enqueue(ev({ type: "content_block_stop", index: 0 }));

@@ -27,7 +27,7 @@ const upstream = (handler) => { const seen = []; return { seen, fetchImpl: async
 test("a GET is forwarded with the host's key and the response comes back as HTTP/1.1", async () => {
   const up = upstream(() => new Response('{"ok":true}', { status: 200, headers: { "content-type": "application/json", "request-id": "req_1" } }));
   const log = [];
-  const { c, text } = connection(["GET /v1/models?limit=1 HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nAuthorization: Bearer placeholder\r\nUser-Agent: freehand\r\nAccept-Encoding: gzip\r\nConnection: keep-alive\r\nX-Custom: 1\r\n\r\n"]);
+  const { c, text } = connection(["GET /v1/models?limit=1 HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nAuthorization: Bearer placeholder\r\nUser-Agent: pi\r\nAccept-Encoding: gzip\r\nConnection: keep-alive\r\nX-Custom: 1\r\n\r\n"]);
   await apiBridge({ upstream: "https://api.example", getKey: () => "real-key", log: (e) => log.push(e), fetchImpl: up.fetchImpl })(c);
 
   const sent = up.seen[0];
@@ -50,7 +50,7 @@ test("a GET is forwarded with the host's key and the response comes back as HTTP
 
 test("to a gateway the key goes as a bearer token, under the gateway's path, and the bridge adds nothing meant for Anthropic", async () => {
   const up = upstream(() => new Response("{}", { status: 200 }));
-  const { c } = connection(["POST /v1/messages?beta=true HTTP/1.1\r\nAuthorization: Bearer placeholder\r\nX-Api-Key: from-guest\r\nAnthropic-Version: 2023-06-01\r\nAnthropic-Beta: a,b\r\nContent-Length: 2\r\n\r\n{}"]);
+  const { c } = connection(["POST /v1/messages?beta=true HTTP/1.1\r\nAuthorization: Bearer placeholder\r\nX-Api-Key: from-guest\r\nAnthropic-Version: 2023-06-01\r\nAnthropic-Beta: a,b\r\nAnthropic-Dangerous-Direct-Browser-Access: true\r\nContent-Length: 2\r\n\r\n{}"]);
   await apiBridge({ upstream: "https://gateway.example:4000/anthropic", gateway: true, getKey: () => "gateway-key", fetchImpl: up.fetchImpl })(c);
   const sent = up.seen[0];
   assert.equal(sent.url, "https://gateway.example:4000/anthropic/v1/messages?beta=true");
@@ -122,12 +122,12 @@ test("a connection closed without a request does nothing", async () => {
   assert.equal(written.length, 0);
 });
 
-const MAIN = "You are a coding agent. You run inside a minimal framework."; // how the prompt of Freehand's loop begins
+const TOOLS = [{ name: "read" }, { name: "bash" }]; // a request of the agent's own loop offers its tools
 
-// Freehand names a session with a call of its own, which carries the first message and the tools as well.
+// An agent may make calls of its own beside its loop (to sum up a conversation, for one): those offer no tools.
 test("mockApi: a call that is not the agent's loop gets a short reply, and never a command to run", async () => {
   const api = mockApi({ deltas: 50, intervalMs: 1 });
-  const body = { model: "claude-opus-5-5", stream: true, system: "Name this conversation.", tools: [{ name: "bash" }], messages: [{ role: "user", content: "mock-tool: ls" }] };
+  const body = { model: "claude-opus-5-5", stream: true, system: "Summarize this conversation.", messages: [{ role: "user", content: "mock-tool: ls" }] };
   const events = (await (await api("https://x/v1/messages", { body: enc.encode(JSON.stringify(body)) })).text()).trim().split("\n\n").map((block) => JSON.parse(block.split("\n")[1].slice(6)));
   assert.equal(events.filter((e) => e.type === "content_block_delta").length, 4); // three words and the end mark
   assert.ok(!events.some((e) => e.content_block?.type === "tool_use"));
@@ -135,7 +135,7 @@ test("mockApi: a call that is not the agent's loop gets a short reply, and never
 
 test("mockApi: a streaming request gets a well-formed event stream, numbered by conversation length", async () => {
   const api = mockApi({ deltas: 4, intervalMs: 1 });
-  const res = await api("https://x/v1/messages", { body: enc.encode(JSON.stringify({ model: "claude-opus-5-5", stream: true, system: MAIN, messages: [{}, {}, {}] })) });
+  const res = await api("https://x/v1/messages", { body: enc.encode(JSON.stringify({ model: "claude-opus-5-5", stream: true, tools: TOOLS, messages: [{}, {}, {}] })) });
   assert.equal(res.headers.get("content-type"), "text/event-stream");
   const events = (await res.text()).trim().split("\n\n").map((block) => JSON.parse(block.split("\n")[1].slice(6)));
   assert.deepEqual(events.map((e) => e.type), ["message_start", "content_block_start", ...Array(5).fill("content_block_delta"), "content_block_stop", "message_delta", "message_stop"]);
@@ -146,9 +146,8 @@ test("mockApi: a streaming request gets a well-formed event stream, numbered by 
 // Every reply has an id of its own, as with the real API: an agent may join replies that share one.
 test("mockApi: a tool call and the reply to its result are messages of their own", async () => {
   const api = mockApi({ deltas: 1, intervalMs: 1 });
-  const tools = [{ name: "bash" }];
   const ask = async (messages) => {
-    const res = await api("https://x/v1/messages", { body: enc.encode(JSON.stringify({ model: "claude-opus-5-5", stream: true, system: MAIN, tools, messages })) });
+    const res = await api("https://x/v1/messages", { body: enc.encode(JSON.stringify({ model: "claude-opus-5-5", stream: true, tools: TOOLS, messages })) });
     return (await res.text()).trim().split("\n\n").map((block) => JSON.parse(block.split("\n")[1].slice(6)));
   };
   const prompt = { role: "user", content: [{ type: "text", text: "mock-tool: seq 1 3" }] };
@@ -172,4 +171,12 @@ test("mockApi: non-streaming and token-count requests get JSON", async () => {
   assert.equal(message.content[0].text, "ok");
   assert.equal(message.stop_reason, "end_turn");
   assert.deepEqual(await (await api("https://x/v1/messages/count_tokens", { body: enc.encode("{}") })).json(), { input_tokens: 10 });
+});
+
+// The build rehearses a reply before it saves the machine (src/vm.mjs), with text of its own.
+test("mockApi: the words of a reply can be given", async () => {
+  const api = mockApi({ deltas: 3, intervalMs: 1, words: (i) => ["# A ", "head", "ing"][i] });
+  const res = await api("https://x/v1/messages", { body: enc.encode(JSON.stringify({ model: "m", stream: true, tools: TOOLS, messages: [{}] })) });
+  const events = (await res.text()).trim().split("\n\n").map((block) => JSON.parse(block.split("\n")[1].slice(6)));
+  assert.equal(events.filter((e) => e.type === "content_block_delta").map((e) => e.delta.text).join(""), "# A heading\n\nEND-OF-MOCK-1");
 });

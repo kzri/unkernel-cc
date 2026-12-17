@@ -1,9 +1,9 @@
-// Where does the time go between spawning Freehand and its input screen? Looks at disk reads and at the terminal path.
+// Where does the time go between spawning Pi and its input screen? Looks at disk reads and at the terminal path.
 //   node --experimental-wasm-jspi bench/startup.mjs ['{"workOnDisk":true}']
 import { boot, median, READY, sleep, startAgent } from "./lib.mjs";
 
 const extra = JSON.parse(process.argv[2] ?? "{}");
-const { machine, bootMs } = await boot({ test: { cold: true, ...extra } }); // a boot, not the snapshot: this is about starting Freehand
+const { machine, bootMs } = await boot({ test: { cold: true, ...extra } }); // a boot, not the snapshot: this is about starting Pi
 const snap = () => { const d = machine.stats().disk; return { reads: d.reads, chunks: d.chunksInflated, MB: +(d.bytesInflated / 1048576).toFixed(1), waits: d.waits, of: d.chunks }; };
 console.log(`boot ${bootMs.toFixed(0)} ms; disk so far`, snap());
 

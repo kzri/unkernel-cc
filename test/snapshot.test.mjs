@@ -48,17 +48,24 @@ test("a damaged container is refused", async () => {
   await assert.rejects(other.readState({ inflate: async () => new Uint8Array(10) }), /damaged/);
 });
 
-test("the terminal prelude keeps the screen and the modes but drops the questions", () => {
+test("the terminal prelude keeps the screen as it was last drawn, without the questions", () => {
   const E = "\x1b";
-  const out = [`${E}[?1049h${E}[?2004h${E}[>0q${E}[?u`, `${E}]7501;?\x07${E}[c`, `${E}[2J${E}[1;1Hhello ${E}[38;5;2mworld${E}[0m${E}[?25l`].map((s) => enc.encode(s));
-  const prelude = dec.decode(terminalPrelude(out));
-  assert.equal(prelude, `${E}[?1049h${E}[?2004h${E}[2J${E}[1;1Hhello ${E}[38;5;2mworld${E}[0m${E}[?25l`);
+  const screen = [`${E}[?2026h${E}[2J${E}[1;1Hhello ${E}[38;5;2mworld${E}[0m`, `${E}[c${E}]11;?\x07${E}]4;15;?\x07${E}[?u${E}[?25l${E}[?2026l`].map((s) => enc.encode(s));
+  const prelude = dec.decode(terminalPrelude([], screen));
+  assert.equal(prelude, `${E}[?2026h${E}[2J${E}[1;1Hhello ${E}[38;5;2mworld${E}[0m${E}[?25l${E}[?2026l`);
   assert.ok(!prelude.includes(DEVICE_ATTRIBUTES_QUERY));
 });
 
-test("the terminal prelude passes other bytes through unchanged", () => {
+test("of what was written before that, the terminal prelude keeps what it set: modes as they were last, the last title", () => {
+  const E = "\x1b";
+  const before = [`${E}[?1049h${E}[?7l${E}[?1000h${E}[?1002h${E}[>7u${E}[?u${E}]7501;?${E}\\${E}[c`, `${E}]0;first\x07${E}[2J${E}[1;1Ha reply that is ${E}[1mgone${E}[0m${E}[?25h`, `${E}[?2004;1004h${E}]0;\u03c0 - work\x07${E}[?25l${E}[?1002l`].map((s) => enc.encode(s));
+  const prelude = dec.decode(terminalPrelude(before, [enc.encode(`${E}[2J`)]));
+  assert.equal(prelude, `${E}[?1049h${E}[?7l${E}[?1000h${E}[>7u${E}[?2004h${E}[?1004h${E}]0;\u03c0 - work\x07${E}[?25l${E}[?1002l${E}[2J`);
+});
+
+test("the terminal prelude passes the bytes of the screen through unchanged", () => {
   const all = Uint8Array.from({ length: 256 }, (_, i) => i).filter((b) => b !== 0x1b);
-  assert.deepEqual(terminalPrelude([all.subarray(0, 100), all.subarray(100)]), all);
+  assert.deepEqual(terminalPrelude([], [all.subarray(0, 100), all.subarray(100)]), all);
 });
 
 test("a lazy disk names its content for snapshots, and a write makes it another generation", async () => {
@@ -86,27 +93,39 @@ const parts = async (change = (s) => s) => ({
 const plain = (s) => s.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[()][0-9A-B]/g, "");
 const eventually = async (probe, ms = 20000) => { for (const t = Date.now(); Date.now() - t < ms; await new Promise((r) => setTimeout(r, 20))) if (probe()) return true; return false; };
 
-test("the built snapshot is resumed: Freehand is there at once and takes input", { skip: !built && "run npm run disk first" }, async () => {
-  const machine = await createMachine(await parts(), { test: { mock: true } });
+test("the built snapshot is resumed: Pi is there at once and takes input", { skip: !built && "run npm run disk first" }, async () => {
+  const sent = [];
+  const mock = mockApi({ deltas: 4, intervalMs: 10 });
+  const machine = await createMachine(await parts(), { test: { fetchImpl: (url, init) => { sent.push(JSON.parse(dec.decode(init.body))); return mock(url, init); } } });
   assert.deepEqual([machine.info.start, machine.info.note], ["restored", ""]);
   let text = "";
   const started = performance.now();
   let ended = false;
   const agent = await machine.spawn("agent", { cols: 100, rows: 30 }, (b) => { text += plain(dec.decode(b)); }, () => { ended = true; });
-  assert.equal(agent.resumed, true, "the running Freehand was taken over");
-  assert.ok(/Freehand/.test(text), "the saved screen is played into the terminal at once");
+  assert.equal(agent.resumed, true, "the running Pi was taken over");
+  assert.ok(/\/\s*commands/.test(text), "the saved screen is played into the terminal at once");
+  assert.ok(!/Rehearsal|mock-tool/.test(text), "without the reply that was rehearsed before the machine was saved");
   assert.ok(performance.now() - started < 3000, "no cold start");
   const from = text.length;
   agent.write("zq");
-  assert.ok(await eventually(() => /zq/.test(text.slice(from))), "typed keys are echoed by the resumed Freehand");
+  assert.ok(await eventually(() => /zq/.test(text.slice(from))), "typed keys are echoed by the resumed Pi");
   assert.equal(await machine.exec("pwd"), "/home/user/work");
   assert.equal(await machine.exec("id -un", { user: "root" }), "root");
   assert.equal(await machine.exec("cat /proc/sys/kernel/randomize_va_space"), "0", "the snapshot carries the kernel settings made at boot");
-  // What the launcher did before the machine was saved (scripts/freehand-launch.py). A step that is missing here
-  // was left out because it no longer fits the Freehand or prompt_toolkit that is installed.
-  assert.equal(await machine.exec("cat /tmp/unkernel-cc-warm"), "redraws mouse keys lookups libraries reply");
+  // The reply that was rehearsed before the machine was saved has left nothing behind: no session to come back to,
+  // nothing for the up arrow to bring back, and a first request that carries the first prompt only.
+  assert.equal(await machine.exec("ls ~/.pi/agent/sessions 2>/dev/null | wc -l"), "0");
+  agent.write("\x7f\x7f"); await new Promise((r) => setTimeout(r, 300));
+  const before = text.length;
+  agent.write("\x1b[A"); await new Promise((r) => setTimeout(r, 800));
+  assert.ok(!/mock-tool|quick\s*brown/.test(text.slice(before)), `the up arrow brings nothing back: ${JSON.stringify(text.slice(before))}`);
+  machine.setKey("test-key");
+  agent.write("say pong\r");
+  assert.ok(await eventually(() => sent.length > 0, 15000), "a prompt is sent");
+  assert.deepEqual(sent[0].messages.filter((m) => m.role !== "system").map((m) => [m.role, m.content[0].text]), [["user", "say pong"]], "the conversation starts with it");
+  assert.ok(await eventually(() => /END-OF-MOCK-\d/.test(text), 15000), "and the reply is shown");
   assert.equal(await machine.exec("test -e /tmp/zero || echo gone; grep MemFree /proc/meminfo | awk '{ print ($2 > 1700000) }'"), "gone\n1", "the file of zeros that emptied the free memory is gone, and the memory is free");
-  // The snapshot holds one Freehand. Once that has exited, the next one is started.
+  // The snapshot holds one Pi. Once that has exited, the next one is started.
   agent.kill();
   assert.ok(await eventually(() => ended), "it exits when asked");
   const next = await machine.spawn("agent", { cols: 100, rows: 30 }, () => {}, () => {});
@@ -114,17 +133,12 @@ test("the built snapshot is resumed: Freehand is there at once and takes input",
   next.kill();
 });
 
-// The saved machine is taken once Freehand's launcher has loaded the Anthropic library (12 s of the guest's CPU,
-// scripts/freehand-launch.py). So the first prompt of a resumed session is sent as soon as the later ones.
-test("a resumed Freehand sends prompt after prompt, the first without a wait", { skip: !built && "run npm run disk first" }, async () => {
+// The saved machine is taken once Pi has answered a prompt (the rehearsal in src/vm.mjs), with the code for a
+// request loaded. So the first prompt of a resumed session is sent as soon as the later ones.
+test("a resumed Pi sends prompt after prompt, the first without a wait", { skip: !built && "run npm run disk first" }, async () => {
   const mock = mockApi({ deltas: 4, intervalMs: 10 });
-  const sent = []; // the requests of Freehand's own loop
-  const fetchImpl = async (url, init) => {
-    let body = {};
-    try { body = JSON.parse(dec.decode(init.body)); } catch { /* no body */ }
-    if (/You are a coding agent/.test(JSON.stringify(body.system ?? ""))) sent.push(performance.now());
-    return mock(url, init);
-  };
+  const sent = []; // when each request was made
+  const fetchImpl = async (url, init) => { sent.push(performance.now()); return mock(url, init); };
   const machine = await createMachine(await parts(), { test: { fetchImpl } });
   machine.setKey("test-key");
   assert.equal(machine.info.start, "restored");
@@ -137,7 +151,7 @@ test("a resumed Freehand sends prompt after prompt, the first without a wait", {
     const entered = performance.now();
     agent.write("\r");
     assert.ok(await eventually(() => sent.length > before, 15000), `prompt ${round} is sent`);
-    if (round === 1) assert.ok(sent[before] - entered < 6000, `the first prompt is sent at once (${((sent[before] - entered) / 1000).toFixed(1)} s)`);
+    if (round === 1) assert.ok(sent[before] - entered < 1000, `the first prompt is sent at once (${((sent[before] - entered) / 1000).toFixed(1)} s)`);
     await new Promise((r) => setTimeout(r, 3000)); // the reply ends
   }
   agent.kill();

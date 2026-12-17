@@ -1,7 +1,7 @@
 {
   "name": "unkernel-cc",
   "version": "0.1.0",
-  "description": "Freehand in a single HTML file: a Linux (unkernel) with the Freehand coding agent inside, opened straight from disk with no server and no install.",
+  "description": "Pi in a single HTML file: a Linux (unkernel) with the Pi coding agent inside, opened straight from disk with no server and no install.",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -17,7 +17,6 @@
     "bench:startup": "node --experimental-wasm-jspi bench/startup.mjs",
     "bench:idle": "node --experimental-wasm-jspi bench/idle.mjs",
     "bench:tools": "node --experimental-wasm-jspi bench/tools.mjs",
-    "bench:profile": "node --experimental-wasm-jspi bench/profile.mjs",
     "bench:page": "MEMORY=1 node scripts/e2e.mjs perf"
   },
   "dependencies": {

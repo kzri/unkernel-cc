@@ -1,8 +1,8 @@
-// unkernel-cc: Freehand in a single HTML file. No server and no install; it opens straight from disk (file://).
-//   1. The page opens on a key screen. Behind it the embedded Linux is resumed (or boots) with Freehand running.
-//   2. Once the key is accepted the key screen goes away: Freehand on the left, the work folder (~/work) and a
+// unkernel-cc: Pi in a single HTML file. No server and no install; it opens straight from disk (file://).
+//   1. The page opens on a key screen. Behind it the embedded Linux is resumed (or boots) with Pi running.
+//   2. Once the key is accepted the key screen goes away: Pi on the left, the work folder (~/work) and a
 //      shell on the right, a status bar below.
-// Linux runs in a Web Worker (machine.mjs, worker.mjs). The guest has no network; only Freehand's API calls are
+// Linux runs in a Web Worker (machine.mjs, worker.mjs). The guest has no network; only Pi's API calls are
 // forwarded, by bridge.mjs, to fetch(). The real key stays on this side and is never given to the guest.
 import { apiHost, isGateway } from "./api.mjs";
 import { FileIndex, sizeText } from "./files.mjs";
@@ -26,10 +26,10 @@ const json = (name) => (params.get(name) ? JSON.parse(params.get(name)) : undefi
 // Switches for tests and measurements (scripts/e2e.mjs sets them)
 const TEST = {
   mock: params.get("mock") === "1",          // answer API calls from a built-in mock instead of the network
-  settings: json("settings"),                // more Freehand settings (its config.json)
-  env: json("env") ?? {},                    // more environment variables for Freehand
-  askTrust: params.get("trust") === "ask",   // let Freehand ask whether the work folder is trusted, as it does by default
-  cold: params.get("start") === "cold",      // boot Linux and start Freehand even if the build has a snapshot to resume
+  settings: json("settings"),                // more Pi settings (its settings.json)
+  env: json("env") ?? {},                    // more environment variables for Pi
+  askTrust: params.get("trust") === "ask",   // let Pi ask before it loads what the work folder brings along, as it does by default
+  cold: params.get("start") === "cold",      // boot Linux and start Pi even if the build has a snapshot to resume
 };
 const INLINE = params.get("mode") === "inline";            // run Linux on the page thread instead of a Worker
 const ASSUME_KEY_OK = params.get("assumeKeyOk") === "1";   // for tests: accept the key without asking the API
@@ -48,7 +48,7 @@ const renderStatusSoon = () => { statusFrame ||= requestAnimationFrame(renderSta
 function renderStatus() {
   statusFrame = 0;
   const [state, text] = status.phase === "error" ? ["error", status.detail]
-    : status.phase === "ended" ? ["ended", "Freehand exited"]
+    : status.phase === "ended" ? ["ended", "Pi exited"]
     : status.phase !== "ready" ? ["starting", status.detail]
     : status.paused ? ["paused", "Paused while hidden"]
     : status.inflight ? ["working", "Waiting for the API"] : ["ready", "Ready"];
@@ -94,7 +94,7 @@ function setBoot(text, percent, state = "running") { // startup on the key scree
 // What is running, under the steps: the versions once the machine is there, and how long it took to be ready.
 function renderFacts() {
   const facts = [];
-  if (machine) facts.push(["sparkle", `Freehand ${machine.info.agentVersion}`], ["terminal", `Linux ${machine.info.kernelVersion}`]);
+  if (machine) facts.push(["sparkle", `Pi ${machine.info.agentVersion}`], ["terminal", `Linux ${machine.info.kernelVersion}`]);
   if (timeline.agentReady) facts.push(["activity", `${machine?.info.start === "restored" ? "Resumed" : "Started"} in ${(timeline.agentReady / 1000).toFixed(1)} s`]);
   $("boot-facts").replaceChildren(...facts.map(([shape, text]) => { const el = document.createElement("span"); el.append(icon(shape), text); return el; }));
 }
@@ -106,7 +106,7 @@ function setPhase(phase, detail = "") {
 }
 
 // ---- The clipboard ----
-// Used for what a program in a terminal asks to copy (Freehand, when text is selected with the mouse) and for
+// Used for what a program in a terminal asks to copy (Pi, when text is selected with the mouse) and for
 // the Copy button of the file viewer. The outcome is always shown, so that nothing is copied unnoticed.
 async function copy(text) {
   let ok = false;
@@ -362,7 +362,7 @@ function dropZone(panel, hint, after = () => {}) {
   });
 }
 dropZone($("files-pane"), $("drop-hint"));
-// Dropped on Freehand, the files' paths also go into the prompt, as a terminal does with a dropped file.
+// Dropped on Pi, the files' paths also go into the prompt, as a terminal does with a dropped file.
 dropZone($("agent-pane"), $("agent-drop"), (names) => {
   if (!names.length || !agent) return;
   agentTerm.term.paste(names.map((name) => `${WORK}/${name}`.replace(/[^\w@%+=:,.\/-]/g, "\\$&")).join(" ") + " ");
@@ -382,20 +382,20 @@ $("wipe").addEventListener("click", async () => { // takes two presses, to guard
   leave();
 });
 
-// ---- Terminals: Freehand on the left, a shell at the bottom right. Both are open from the start, under the key screen ----
+// ---- Terminals: Pi on the left, a shell at the bottom right. Both are open from the start, under the key screen ----
 const onLink = (url) => { status.link = url; renderStatusSoon(); };
 const agentTerm = createTerminal($("term"), {
   fontSize: 13, scrollback: 10000, onCopy: copy, onLink,
-  // A program may name the window after what it is doing, with a mark in front (Freehand does not).
+  // A program may name the window after what it is doing, with a mark in front. Pi names it "π - <folder>", and
+  // "π - <session> - <folder>" once the session has a name (/name): the session's name is shown above it.
   onTitle(title) {
     document.title = tabTitle(title);
-    const topic = title.replace(/^[^\p{L}\p{N}]+/u, "").trim(); // without the mark
-    $("agent-title").textContent = topic && topic !== "Freehand" ? topic : "";
+    $("agent-title").textContent = title.replace(/^(?:π\s+-\s+|[^\p{L}\p{N}]+)/u, "").replace(/(?:^|\s+-\s+)work$/, "").trim();
   },
 });
 const shellTerm = createTerminal($("shell"), { fontSize: 12, onCopy: copy, onLink });
 const taps = { agent: null, shell: null };                  // for tests: receive the raw output
-const activity = { windowStart: 0, windowBytes: 0, busyAt: 0 }; // when Freehand last printed more than a trickle
+const activity = { windowStart: 0, windowBytes: 0, busyAt: 0 }; // when Pi last printed more than a trickle
 let machine = null, agent = null, shell = null, restarting = false;
 
 async function launchAgent() {
@@ -403,8 +403,8 @@ async function launchAgent() {
   agentTerm.term.reset();
   document.title = tabTitle("");
   $("agent-title").textContent = "";
-  setPhase("starting", "Starting Freehand");
-  $("starting").hidden = false; // until Freehand draws something
+  setPhase("starting", "Starting Pi");
+  $("starting").hidden = false; // until Pi draws something
   let quiet = 0, announced = false, drawn = 0;
   const announce = () => {
     if (announced) return;
@@ -460,7 +460,7 @@ shellTerm.term.onResize(({ cols, rows }) => shell?.resize(cols, rows));
 $("again").addEventListener("click", restartAgent);
 $("restart").addEventListener("click", restartAgent);
 
-// While this tab is hidden and Freehand is idle, pause it: then it uses no CPU at all.
+// While this tab is hidden and Pi is idle, pause it: then it uses no CPU at all.
 // Nothing is paused while a request is in flight or output is still coming.
 let pauseTimer = 0;
 function pauseIfIdle() {
@@ -493,7 +493,7 @@ document.addEventListener("visibilitychange", () => {
   $("side-toggle").addEventListener("click", () => { showSide(document.body.classList.contains("side-hidden"), true); agentTerm.term.focus(); });
 }
 
-// ---- Start in the background: Linux, then Freehand and the shell, while the user deals with the key ----
+// ---- Start in the background: Linux, then Pi and the shell, while the user deals with the key ----
 setBoot("Unpacking…", 0);
 const started = (async () => {
   const early = window.__early?.worker ? window.__early : null; // the worker early.mjs started while the page was loading
@@ -508,9 +508,9 @@ const started = (async () => {
   const workerSource = INLINE ? null : $("worker-src")?.textContent;
   machine = await startMachine(parts, { files, test: TEST, onBridge, onFiles }, workerSource, INLINE ? null : early);
   timeline.machineReady = performance.now();
-  $("st-version").textContent = `Freehand ${machine.info.agentVersion} · Linux ${machine.info.kernelVersion}`;
+  $("st-version").textContent = `Pi ${machine.info.agentVersion} · Linux ${machine.info.kernelVersion}`;
   renderFacts();
-  setBoot("Starting Freehand…", 60);
+  setBoot("Starting Pi…", 60);
   await Promise.all([launchAgent(), launchShell()]);
   timeline.launched = performance.now();
 })();

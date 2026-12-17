@@ -1,4 +1,4 @@
-// Where Freehand's API calls go: api.anthropic.com, or a gateway that speaks the same API (LiteLLM, for one),
+// Where Pi's API calls go: api.anthropic.com, or a gateway that speaks the same API (LiteLLM, for one),
 // chosen when the page is built:
 //   API_URL=https://gateway.example npm run build
 // The address is the one under which the gateway serves Anthropic's Messages API (/v1/messages is added to it; for
@@ -44,7 +44,7 @@ export function apiTexts(api) {
     "key-sub": gateway ? `Start a session with your key for ${host}.` : "Start a session with your Anthropic API key.",
     "key-placeholder": gateway ? "sk-…" : "sk-ant-…",
     "key-hint": `The key stays in this page and is sent only to ${host}.${isUnencrypted(api) ? " That connection is not encrypted." : ""}`,
-    "gateway-chip": gateway ? `<span class="chip gateway" data-tip="Freehand's API calls go to this gateway, not to api.anthropic.com."><i class="i i-link"></i><span>${host}</span></span>` : "",
+    "gateway-chip": gateway ? `<span class="chip gateway" data-tip="Pi's API calls go to this gateway, not to api.anthropic.com."><i class="i i-link"></i><span>${host}</span></span>` : "",
   };
 }
 export function fillTexts(html, api) {

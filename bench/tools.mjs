@@ -1,8 +1,8 @@
-// What does it cost Freehand to run a command? Its bash tool starts a bash for every command, and most commands
+// What does it cost Pi to run a command? Its bash tool starts a bash for every command, and most commands
 // start more programs. Measured on the machine the page resumes (COLD=1: a boot), with the mock API.
 //   node --experimental-wasm-jspi bench/tools.mjs     ROUNDS=6: six rounds of the five commands (five by default)
 //   ASLR=1: with address-space randomisation in the guest, as it was before
-//   ENV='{"UNKERNEL_CC_REFRESH":"0"}': more environment variables for Freehand, to compare a setting (boots: a saved
+//   ENV='{"NODE_OPTIONS":"--max-lazy"}': more environment variables for Pi, to compare a setting (boots: a saved
 //   machine cannot be resumed with another environment)
 import { mockApi } from "../src/bridge.mjs";
 import { boot, median, READY, sleep, startAgent } from "./lib.mjs";
@@ -10,9 +10,9 @@ import { boot, median, READY, sleep, startAgent } from "./lib.mjs";
 const commands = ["git --version", "ls -la", "git status", "cat notes.txt", "seq 1 400"];
 const rounds = Number(process.env.ROUNDS ?? 5);
 const mock = mockApi({ deltas: 20, intervalMs: 10 });
-const main = []; // when each request of Freehand's own loop was made (not the one that names the session)
+const main = []; // when each request of Pi's own loop was made (those offer its tools)
 const fetchImpl = (url, init) => {
-  try { if (/You are a coding agent/.test(JSON.stringify(JSON.parse(new TextDecoder().decode(init.body)).system ?? ""))) main.push(performance.now()); } catch { /* no body */ }
+  try { if (JSON.parse(new TextDecoder().decode(init.body)).tools?.length) main.push(performance.now()); } catch { /* no body */ }
   return mock(url, init);
 };
 const { machine, calls, done } = await boot({ test: { fetchImpl, env: JSON.parse(process.env.ENV ?? "{}") } });
@@ -50,7 +50,7 @@ const turn = async (prompt, requests) => {
   return main.slice(before, before + requests);
 };
 await turn("say pong", 1); // the first prompt of a session does work of its own
-console.log(`\nFreehand runs a command with its bash tool (ms from the request that is answered with the command to the one that carries its result; ${rounds} runs)`);
+console.log(`\nPi runs a command with its bash tool (ms from the request that is answered with the command to the one that carries its result; ${rounds} runs)`);
 const times = commands.map(() => []);
 const started = performance.now();
 for (let round = 0; round < rounds; round++) {

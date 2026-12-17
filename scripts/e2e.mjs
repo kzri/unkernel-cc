@@ -27,7 +27,7 @@ const SUITES = {
   persist: [`selftest=persist1&${offline}`, `selftest=persist2&${offline}`, `selftest=reset&${offline}`],
   pause: [`selftest=pause&${offline}&pauseAfter=600`],
   inline: [`selftest=smoke&${offline}&mode=inline`], // the fallback without a Worker
-  cold: [`selftest=smoke&${offline}&start=cold`],    // without the snapshot: boot Linux and start Freehand
+  cold: [`selftest=smoke&${offline}&start=cold`],    // without the snapshot: boot Linux and start Pi
   late: [`selftest=gate&${offline}&early=0`],         // without starting the worker while the page loads
   gate: [`selftest=gate&${offline}&fill=1`],
   demo: [`selftest=demo&${offline}${process.env.VIEW ? `&view=${encodeURIComponent(process.env.VIEW)}` : ""}`],
