@@ -21,8 +21,8 @@ export function createTerminal(el, { fontSize = 13, scrollback = 5000, onCopy = 
     fontFamily: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", Consolas, "Liberation Mono", monospace',
     fontSize, lineHeight: 1.15, cursorBlink: true, scrollback, theme: THEME,
     macOptionIsMeta: true, // Option+key reaches the program as Alt (word movement in shells, Pi shortcuts)
-    // A program that tracks the mouse (Pi does) gets the drags; with Option (Shift elsewhere) held the
-    // terminal selects text itself.
+    // A program that tracks the mouse (Pi does) gets the presses and the drags; with Option (Shift elsewhere)
+    // held the terminal selects text itself.
     macOptionClickForcesSelection: true,
     linkHandler: {
       activate(event, uri) { const url = linkTarget(uri); if (url) window.open(url, "_blank", "noopener,noreferrer"); },
@@ -31,6 +31,11 @@ export function createTerminal(el, { fontSize = 13, scrollback = 5000, onCopy = 
     },
   });
   term.parser.registerOscHandler(52, (data) => { const text = clipboardText(data); if (text !== null) onCopy(text); return true; });
+  // A program may ask to be told of every movement of the mouse (mode 1003). Pi does, to mark what the pointer is
+  // over, and works on every report: with the pointer moving over it, a third of a core (docs/performance.md), and
+  // on a page the pointer crosses the terminal all the time. So that mode is not taken. Presses, the wheel and
+  // movement while a button is held (modes 1000 and 1002, which Pi asks for as well) are reported as ever.
+  term.parser.registerCsiHandler({ prefix: "?", final: "h" }, (params) => params.length === 1 && params[0] === 1003);
   term.onTitleChange(onTitle);
   const fit = new FitAddon();
   term.loadAddon(fit);

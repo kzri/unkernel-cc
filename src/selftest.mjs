@@ -252,6 +252,24 @@ export async function runSelftest(suite, app) {
       await write("agent", "\x1b]0;\u03c0 - work\x07"); await sleep(100);
       check("the title of a session without a name is not repeated there", $("agent-title").textContent === "" && document.title === "\u03c0 - work · unkernel-cc", `${$("agent-title").textContent}|${document.title}`);
       check("the terminals let Option (Shift elsewhere) select text while a program tracks the mouse", app.terms.agent.options.macOptionClickForcesSelection === true);
+      // The mouse: Pi asks to be told of every movement, and the terminal reports it only while a button is held
+      check("Pi is told of the mouse moving only while a button is held", app.terms.agent.modes.mouseTrackingMode === "drag", app.terms.agent.modes.mouseTrackingMode);
+      let reports = "";
+      const listening = app.terms.agent.onData((data) => { reports += data; });
+      const surface = $("term").querySelector(".xterm-screen"), box = surface.getBoundingClientRect();
+      for (let i = 0; i < 40; i++) surface.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: box.left + 20 + i * 12, clientY: box.top + 20 + i * 6 }));
+      await sleep(300);
+      listening.dispose();
+      check("moving the pointer over Pi sends it nothing", reports === "", JSON.stringify(reports.slice(0, 80)));
+      // With the button held it is told, and what is selected that way is copied
+      stubClipboard();
+      const lines = app.terms.agent.buffer.active, row = Array.from({ length: app.terms.agent.rows }, (_, y) => lines.getLine(y)?.translateToString(true) ?? "").findIndex((line) => line.includes("interrupt"));
+      const column = lines.getLine(row).translateToString(true).indexOf("interrupt");
+      const cell = (x, y) => ({ bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: box.left + (x + 0.5) * box.width / app.terms.agent.cols, clientY: box.top + (y + 0.5) * box.height / app.terms.agent.rows });
+      surface.dispatchEvent(new MouseEvent("mousedown", cell(column, row)));
+      for (let x = column + 1; x <= column + 9; x++) { document.dispatchEvent(new MouseEvent("mousemove", cell(x, row))); await sleep(30); }
+      document.dispatchEvent(new MouseEvent("mouseup", { ...cell(column + 9, row), buttons: 0 }));
+      check("text selected in Pi with the mouse is copied", await waitFor(() => /interrupt/.test(copied.at(-1) ?? ""), 5000), JSON.stringify(copied.at(-1) ?? null));
       // A file dropped on Pi: uploaded, and its path put into the prompt
       const dropped = new DataTransfer();
       dropped.items.add(new File(["dropped\n"], "drop me.txt"));

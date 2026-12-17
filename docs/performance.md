@@ -90,6 +90,12 @@ is 47 MB and Pi with its packages 171 MB (the libraries of other model providers
   terminal changes size). Of everything it wrote before that, the page plays only what it set in the terminal (the
   alternate screen, mouse reports, the title, each as it was set last), and then that one screen: 3 KB instead of
   the 90 KB that the rehearsal had written.
+- **The mouse is reported only while a button is held** (`src/terminal.mjs`). Pi asks its terminal for every
+  movement of the mouse, to mark what the pointer is over, and works on each report: with the pointer moving over
+  it, the host is at 33% of a core at 60 reports a second and at 15% at 20 a second (idle: 1%). On a page the
+  pointer crosses the terminal all the time, so the terminal does not take that mode (1003). Presses, the wheel
+  and movement with a button held (modes 1000 and 1002) are reported as before, so clicking, scrolling and
+  selecting work; what Pi would mark under a resting pointer is not marked.
 - **Free memory is emptied before the snapshot is taken** (`src/vm.mjs`). Memory that was freed keeps what was in
   it. A file of zeros that fills the free memory, and is removed again, leaves it empty.
 - **The disk holds only what is in use** (`scripts/ext4.mjs`). What the install deletes again (npm, what it
