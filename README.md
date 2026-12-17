@@ -15,7 +15,7 @@ Unofficial; not affiliated with the makers of Pi or with Anthropic. You need you
 ```sh
 npm install
 npm run disk     # build a disk with Node.js, Pi, bash and git on it, and save the started machine (about 4 minutes; needs a network)
-npm run build    # write dist/unkernel-cc.html (about 154 MB)
+npm run build    # write dist/unkernel-cc.html (about 141 MB)
 ```
 
 `npm run disk` keeps the installed disk in `build/install.img` (about 400 MB) and uses it again, so later runs need no network.
@@ -24,7 +24,7 @@ Options for `npm run disk`:
 
 - `PACKAGES="bash git fd ripgrep python3"` chooses the Alpine packages to add (from its main and community repositories; the first four are the default).
 - `PI_VERSION=x.y.z` installs another version of Pi (`@earendil-works/pi-coding-agent` on npm; 1.10.0 is the tested one).
-- `SNAPSHOT=0` leaves out the saved machine: the HTML is about 54 MB smaller, Pi takes about 9 s to start instead of well under 1 s, and its first prompt is sent after 1.3 s instead of 0.2 s.
+- `SNAPSHOT=0` leaves out the saved machine: the HTML is about 55 MB smaller, Pi takes about 9 s to start instead of well under 1 s, and its first prompt is sent after 1.3 s instead of 0.2 s.
 - `REINSTALL=1` downloads and installs again.
 
 ### A gateway instead of api.anthropic.com

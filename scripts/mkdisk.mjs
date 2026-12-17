@@ -11,7 +11,7 @@
 //   npm run disk                              installs the default version (the one this was tested with)
 //   PI_VERSION=1.10.1 npm run disk            installs another version
 //   PACKAGES="bash git python3" npm run disk  chooses the Alpine packages to add (nodejs and bash are required, see below)
-//   SNAPSHOT=0 npm run disk                   leaves the snapshot out (the built HTML is about 54 MB smaller and starts cold)
+//   SNAPSHOT=0 npm run disk                   leaves the snapshot out (the built HTML is about 55 MB smaller and starts cold)
 //   REINSTALL=1 npm run disk                  installs again even if build/install.img fits
 //   VERBOSE=1 npm run disk                    shows what the snapshot step is waiting for
 import { randomBytes } from "node:crypto";
@@ -31,6 +31,9 @@ const PACKAGE = "@earendil-works/pi-coding-agent";
 const PACKAGES = (process.env.PACKAGES ?? "bash git fd ripgrep").split(/\s+/).filter(Boolean);
 for (const needed of ["bash", "nodejs"]) if (!PACKAGES.includes(needed)) PACKAGES.unshift(needed);
 const PREFIX = "/home/user/.local"; // npm's prefix: Pi goes to lib/node_modules under it, its command to bin (which is on the PATH)
+// Files of the installed packages that nothing reads when Pi runs: source maps and TypeScript's declarations,
+// 81 MB of the 172 MB that npm installs. TRIM=0 keeps them (and the blocks of deleted files, see below).
+const LEFT_OUT = process.env.TRIM === "0" ? [] : ["*.map", "*.d.ts", "*.d.mts", "*.d.cts"];
 const root = (p) => fileURLToPath(new URL(`../${p}`, import.meta.url));
 mkdirSync(root("build"), { recursive: true });
 const installed = root("build/install.img"); // the disk right after the install (a 4 GiB sparse file); never written to again
@@ -42,7 +45,7 @@ const wasm = readFileSync(root("node_modules/unkernel/dist/unkernel.wasm"));
 const BLOCK = 4096;
 
 // ---- 1. Install Pi on an empty data disk (unless that has been done) ----
-const wanted = JSON.stringify({ piVersion: VERSION, packages: PACKAGES, unkernel: JSON.parse(readFileSync(root("node_modules/unkernel/package.json"), "utf8")).version });
+const wanted = JSON.stringify({ piVersion: VERSION, without: LEFT_OUT, packages: PACKAGES, unkernel: JSON.parse(readFileSync(root("node_modules/unkernel/package.json"), "utf8")).version });
 const have = existsSync(installed) && existsSync(installedAs) ? readFileSync(installedAs, "utf8") : "";
 if (have === wanted && process.env.REINSTALL !== "1") {
   console.log(`build/install.img: Pi ${VERSION} + ${PACKAGES.join(", ")} is installed already (REINSTALL=1 installs it again)`);
@@ -65,6 +68,7 @@ if (have === wanted && process.env.REINSTALL !== "1") {
   // depends on is pinned by Pi itself; none of it has to be compiled.
   await sh(`${apk} npm >/dev/null && npm --version`, "root");
   await sh(`npm install --global --prefix ${PREFIX} --no-audit --no-fund --no-update-notifier --loglevel=error ${PACKAGE}@${VERSION}`, "user");
+  if (LEFT_OUT.length) await sh(`find ${PREFIX}/lib/node_modules -type f \\( ${LEFT_OUT.map((name) => `-name '${name}'`).join(" -o ")} \\) -delete`, "user");
   await sh(`pi --version | grep -F '${VERSION}'`, "user");
   await sh(`apk del npm >/dev/null; rm -rf /var/cache/apk/* /home/user/.cache /home/user/.npm /root/.npm; du -sh ${PREFIX}/lib/node_modules /usr/bin/node`, "root");
   await vm.sync();

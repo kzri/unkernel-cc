@@ -13,20 +13,20 @@ below, they were measured in turns.
 
 | | Claude Code | Freehand | Pi |
 | --- | --- | --- | --- |
-| Size of the HTML | 364 MB | 113 MB | 154 MB |
-| The disk: content / packed | 420 / 192 MB | 148 / 40 MB | 273 / 64 MB |
-| The saved machine, packed | 70 MB | 33 MB | 40 MB |
-| First paint (the key screen, which fades in) | 0.13-0.30 s | 0.13-0.14 s | 0.14-0.18 s |
-| Page open to ready for input | 1.2-1.7 s | 0.55-0.67 s | 0.70-0.72 s |
+| Size of the HTML | 364 MB | 113 MB | 141 MB |
+| The disk: content / packed | 420 / 192 MB | 148 / 40 MB | 187 / 52 MB |
+| The saved machine, packed | 70 MB | 33 MB | 40-44 MB |
+| First paint (the key screen, which fades in) | 0.13-0.30 s | 0.13-0.14 s | 0.13-0.18 s |
+| Page open to ready for input | 1.2-1.7 s | 0.55-0.67 s | 0.67-0.69 s |
 | A key appears on screen after | 64 ms | 50-70 ms | 22-32 ms |
 | The first key after the page is opened | | 76 ms | 35-38 ms |
 | Twelve Japanese characters, entered at once | | 91 ms | 58-65 ms |
 | A key with two replies on the screen | | 75 ms | 20-23 ms |
-| Enter to request sent, first prompt / later prompts | 1.8 s / 0.39 s | 0.5 s / 0.36-0.43 s | 0.22 s / 0.11-0.14 s |
-| Enter to first text of the reply, first / later | 2.5 s / 1.1 s | 0.9-1.3 s / 1.1 s | 0.28 s / 0.17-0.19 s |
+| Enter to request sent, first prompt / later prompts | 1.8 s / 0.39 s | 0.5 s / 0.36-0.43 s | 0.18-0.23 s / 0.11-0.14 s |
+| Enter to first text of the reply, first / later | 2.5 s / 1.1 s | 0.9-1.3 s / 1.1 s | 0.22-0.29 s / 0.17-0.19 s |
 | A command run by the bash tool, in a row: average / longest | 1.0 s / 1.4-1.8 s | 0.28 s / 0.38 s | 0.16 s / 0.28 s |
 | One such command with its prompt and replies | 5 s | 4.2 s | 3.6 s |
-| Cold: ready for input | 5.9-6.2 s | 3.4-4.0 s | 9.2-10.0 s |
+| Cold: ready for input | 5.9-6.2 s | 3.4-4.0 s | 9.2-9.8 s |
 | Host CPU, idle at the prompt / after a reply (% of one core) | 2.2-2.5 / 1.1-1.4 | 3.5 / 3.2 | 0.2-0.3 / 0.1-0.4 |
 | Host CPU while a reply streams | 30 | 50 | 73-78 |
 | Host CPU with the tab hidden (paused) | 0.1 | 0.2 | 0.1-0.2 |
@@ -61,8 +61,8 @@ Before the page moved to Pi, both were booted cold under Node, in turns, with th
 Freehand drew its whole screen in Python for every key and for every redraw; Pi writes the lines that changed, and
 Node compiles what runs often. What a reply costs is the same: Pi draws for every piece of it and writes four times
 as much to the terminal (300 KB against 75 KB in a session with two replies). Pi is the larger of the two: Node.js
-is 47 MB and Pi with its packages 171 MB (the libraries of other model providers among them, OpenAI's alone
-35 MB); the disk has 273 MB on it against 148 MB.
+is 47 MB and npm installs 172 MB for Pi (the libraries of other model providers among them, OpenAI's alone
+35 MB), of which 89 MB are kept; the disk has 187 MB on it against 148 MB.
 
 ## What makes it so
 
@@ -71,7 +71,7 @@ is 47 MB and Pi with its packages 171 MB (the libraries of other model providers
   restores that and takes over the running Pi. The snapshot is tied to its disk image by a build id; without
   a match, or with any switch that changes the setup, the page boots as before.
   - The saved state is stored in gzipped segments of 16 MB and inflated one at a time.
-  - The guest's file cache is not saved, so a resumed session reads only 4 MB of the disk (80 MB cold).
+  - The guest's file cache is not saved, so a resumed session reads only 5 MB of the disk (80 MB cold).
   - Each restore gets fresh kernel randomness.
 - **Pi answers one prompt before the snapshot is taken** (`snapshot()` in `src/vm.mjs`). Pi loads the code for a
   request when the first one is made, and Node compiles a function once it has run often. A Pi that has done nothing
@@ -98,9 +98,13 @@ is 47 MB and Pi with its packages 171 MB (the libraries of other model providers
   selecting work; what Pi would mark under a resting pointer is not marked.
 - **Free memory is emptied before the snapshot is taken** (`src/vm.mjs`). Memory that was freed keeps what was in
   it. A file of zeros that fills the free memory, and is removed again, leaves it empty.
+- **Source maps and type declarations are left out** (`scripts/mkdisk.mjs`). Of the 172 MB that npm installs for
+  Pi, 81 MB are files that nothing reads when it runs (`*.map`, `*.d.ts`, `*.d.mts`). Without them the packed disk
+  is 52 MB instead of 64 MB and the HTML 141 MB instead of 154 MB.
 - **The disk holds only what is in use** (`scripts/ext4.mjs`). What the install deletes again (npm, what it
-  downloaded) and the log of the file system's journal keep their content on the disk: 121 MB of 393 MB.
-  `npm run disk` reads the block bitmaps of the cleanly unmounted file system and leaves those blocks out.
+  downloaded, the files above) and the log of the file system's journal keep their content on the disk: 206 MB
+  of 392 MB. `npm run disk` reads the block bitmaps of the cleanly unmounted file system and leaves those blocks
+  out.
 - **Restoring starts while the page is still loading** (`src/early.mjs`). The browser reads the file front to back,
   and the disk is more than half of it. The snapshot is placed before the disk, and a small script right after it
   starts the worker and hands the snapshot over; unpacking it then runs alongside the reading of the disk.
@@ -112,7 +116,7 @@ is 47 MB and Pi with its packages 171 MB (the libraries of other model providers
 - **Base64 is decoded natively** (`Uint8Array.fromBase64`), and each embedded `<script>` is removed from the page as
   soon as it is decoded. The kernel and Alpine are inflated in the worker, not on the page.
 - **Buffers that are done with are freed at once** (detached), not left to the garbage collector: the copy of the
-  guest's memory that the restore works from is 190 MB.
+  guest's memory that the restore works from is 190 to 200 MB.
 - **Pi is paused while the tab is hidden and it is idle** (`SIGSTOP`, then `SIGCONT`). It is never paused
   while a request is in flight or while it is drawing output, so work in progress continues in the background.
 - **The file list scales.** Counts are kept as files change instead of being recounted, deletions are one pass
@@ -120,9 +124,9 @@ is 47 MB and Pi with its packages 171 MB (the libraries of other model providers
 
 ## Where the remaining time goes
 
-Of the 0.70 to 0.72 s to the input screen: the browser has read the 154 MB file after 0.46 s (the snapshot is being
-unpacked in the worker meanwhile), the parts are unpacked after 0.56 to 0.57 s, the machine is restored after 0.67
-to 0.69 s, and taking over Pi and playing its screen into the terminal takes the rest.
+Of the 0.67 to 0.69 s to the input screen: the browser has read the 141 MB file after 0.43 s (the snapshot is being
+unpacked in the worker meanwhile), the parts are unpacked after 0.53 s, the machine is restored after 0.66 s, and
+taking over Pi and playing its screen into the terminal takes the rest.
 
 While a reply streams, the host is at 73 to 78% of a core: Pi draws for every piece of the reply, and the mock
 sends forty a second. A reply that the mock sends in 7.5 s has arrived after 8.3 to 8.5 s under Node and is all on

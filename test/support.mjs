@@ -1,5 +1,5 @@
 // Shared by the tests that boot a real machine under Node: the parts createMachine() needs, with a small empty disk
-// in place of the 64 MB Pi disk (so these tests run without `npm run disk`).
+// in place of the 52 MB Pi disk (so these tests run without `npm run disk`).
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { bundledBoot, decodeKwsparse, fetchDistro, gunzipIfNeeded } from "unkernel";
