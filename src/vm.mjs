@@ -118,7 +118,7 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
     }
   }
   const restored = !!vm;
-  delete parts.snapshot; // not needed again (40 MB)
+  delete parts.snapshot; // not needed again (35 MB)
   if (!vm) {
     disk = openDisk();
     vm = await createKernel({ ...options(disk), memoryMiB: test.memoryMiB ?? MEMORY_MIB });
@@ -247,6 +247,13 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
       await waitFor(() => NEW_SESSION.test(seen), "a new session after the rehearsal");
       await vm.exec("rm", ["-rf", `${CONFIG}/sessions`]); // the rehearsal is not a session to come back to
       listener.kill?.(); // it would not survive the restore; a new one is started then
+      // What Pi has mapped from files (Node itself, for the most part: 49 MB) is put out of memory, as far as the
+      // kernel lets go of it (all but 15 MB). It is on the disk as well, and a resumed Pi reads from there what it
+      // needs again (it uses 18 MB of the 49 in a session; the rest was for starting). The saved machine is 9 MB
+      // smaller without it.
+      const pid = (await vm.exec("sh", ["-c", `for d in /proc/[0-9]*; do [ "$(cat $d/comm 2>/dev/null)" = ${AGENT} ] && echo \${d#/proc/}; done`])).stdout.trim().split("\n")[0]; // (BusyBox's pgrep -x does not go by this name)
+      if (!pid) throw new Error(`no process named ${AGENT} in the guest`);
+      progress((await vm.exec("sh", ["-c", FILE_PAGES_OUT.replaceAll("PID", pid)], { user: "root" })).stdout.trim());
       // Have it draw its whole screen, which it does when its terminal changes size: that, and not all it has
       // written since it started, is what a terminal is shown first after a restore (snapshot.mjs).
       const redrawn = async () => { const from = bytes; await waitFor(() => bytes > from && performance.now() - last > 800, "its screen drawn again"); };
@@ -255,8 +262,6 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
       await proc.resize(cols, rows); await redrawn();
       // Then let it settle: for the time above, and until it has used next to no CPU for five seconds in a row.
       const shown = performance.now();
-      const pid = (await vm.exec("sh", ["-c", `for d in /proc/[0-9]*; do [ "$(cat $d/comm 2>/dev/null)" = ${AGENT} ] && echo \${d#/proc/}; done`])).stdout.trim().split("\n")[0]; // (BusyBox's pgrep -x does not go by this name)
-      if (!pid) throw new Error(`no process named ${AGENT} in the guest`);
       const cpuSeconds = async () => { // user + system time of the process so far
         const fields = (await vm.exec("cat", [`/proc/${pid}/stat`])).stdout.split(") ").pop().split(" ");
         return (Number(fields[11]) + Number(fields[12])) / 100;
@@ -366,6 +371,23 @@ free=$(awk '/^MemFree/ { print int($2 / 1024) }' /proc/meminfo)
 [ "$free" -gt 64 ] || exit 0
 mkdir -p /tmp/zero && mount -t tmpfs -o size=$((free - 32))m none /tmp/zero || exit 0
 dd if=/dev/zero of=/tmp/zero/fill bs=1M 2>/dev/null
+umount /tmp/zero; rmdir /tmp/zero`;
+// Puts the pages that process PID has mapped from files out of memory. The kernel has no call for that from outside
+// the process, but it does it by itself when memory runs short: so memory is made short with a file of zeros in
+// memory, which is removed again. First by all that is free but 16 MB, then 2 MB at a time until those pages are
+// out, or until the kernel counts less than 12 MB as available (it ends the largest process, which is Pi, when it
+// finds no memory at all: a build that asked for 41 MB more than was free lost Pi that way). Prints what it did.
+const FILE_PAGES_OUT = `mapped() { awk '/^[0-9a-f]+-[0-9a-f]+ / { file = ($6 ~ /^\\//) } /^Rss:/ { if (file) r += $2 } END { print int(r / 1024) }' /proc/PID/smaps; }
+kb() { awk -v name="$1:" '$1 == name { print int($2 / 1024) }' /proc/meminfo; }
+before=$(mapped)
+sync; echo 3 > /proc/sys/vm/drop_caches
+free=$(kb MemFree)
+[ "\${before:-0}" -gt 8 ] && [ "$free" -gt 64 ] || { echo "pages mapped from files: $before MB (left in memory)"; exit 0; }
+mkdir -p /tmp/zero && mount -t tmpfs -o size=$((free + before + 64))m none /tmp/zero || exit 0
+dd if=/dev/zero of=/tmp/zero/fill bs=1M count=$((free - 16)) 2>/dev/null
+steps=0
+while [ "$(mapped)" -gt 3 ] && [ "$(kb MemAvailable)" -gt 12 ] && [ $steps -lt 80 ]; do head -c 2097152 /dev/zero >> /tmp/zero/fill; steps=$((steps + 1)); done
+echo "pages mapped from files: $before MB, of which $(mapped) MB are still in memory ($((steps * 2 - 16)) MB more than was free were asked for, $(kb MemAvailable) MB counted as available then)"
 umount /tmp/zero; rmdir /tmp/zero`;
 // How the Pi disk of one build is named in a snapshot (LazyDisk.snapshotState, and the build's disk device).
 export const diskIdentity = (buildId) => `unkernel-cc:disk:${buildId}`;

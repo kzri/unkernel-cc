@@ -11,7 +11,7 @@
 //   npm run disk                              installs the default version (the one this was tested with)
 //   PI_VERSION=1.10.1 npm run disk            installs another version
 //   PACKAGES="bash git python3" npm run disk  chooses the Alpine packages to add (nodejs and bash are required, see below)
-//   SNAPSHOT=0 npm run disk                   leaves the snapshot out (the built HTML is about 55 MB smaller and starts cold)
+//   SNAPSHOT=0 npm run disk                   leaves the snapshot out (the built HTML is about 47 MB smaller and starts cold)
 //   REINSTALL=1 npm run disk                  installs again even if build/install.img fits
 //   VERBOSE=1 npm run disk                    shows what the snapshot step is waiting for
 import { randomBytes } from "node:crypto";
