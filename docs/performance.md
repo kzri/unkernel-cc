@@ -107,6 +107,12 @@ is 47 MB and npm installs 172 MB for Pi (the libraries of other model providers 
   that is saved never does. So the build starts Pi once before that and leaves it again. The cache (2.6 MB) is in
   `/tmp`, which is in memory and so in the saved machine. Restart in the page shows Pi's input screen after 7.4 to
   7.5 s instead of 8.4 to 8.5 s.
+- **Pi's working indicator turns more slowly** (the extension in `src/vm.mjs`). Beside "Working", Pi shows an
+  indicator of ten frames, 80 ms apart, and lays out its whole screen for each. The page gives Pi an extension
+  that sets one of four frames, 250 ms apart (`setWorkingIndicator`). Measured in turns on two saved machines:
+  while Pi waits for the API to answer, the host is at 18% of a core instead of 31% (the guest at 10% instead of
+  16%), and a reply costs the host 7% less. Loading an extension makes a cold start 2.7 s longer without Node's
+  compile cache and 0.3 s with it, so Restart takes 7.5 to 7.9 s; a new session (`/new`) takes as long as before.
 - **A resumed terminal is shown the last screen, not all that was written** (`terminalPrelude` in
   `src/snapshot.mjs`). Before the machine is saved, Pi is made to draw its whole screen once more (it does when its
   terminal changes size). Of everything it wrote before that, the page plays only what it set in the terminal (the
@@ -162,14 +168,14 @@ is being unpacked in the worker meanwhile), the parts are unpacked after 0.45 to
 after 0.56 to 0.58 s, and taking over Pi and playing its screen into the terminal takes the rest.
 
 While a reply streams, the host is at 41 to 50% of a core, and nearly all of what Pi does then is drawing its
-screen, ten times a second for the reply and twelve times for the indicator that turns beside it. A reply that the
+screen, ten times a second for the reply and four times for the indicator that turns beside it. A reply that the
 mock sends in 7.5 s has arrived after 8.2 to 8.4 s under Node (the mock's own timers run late there) and is all on
 screen 9.0 to 9.6 s after Enter in the page, where they share a thread with the machine. The first reply after a
 resume takes a tenth more CPU than the next, most likely because unkernel translates the guest's code again after
 every load, and with it the code that Node had compiled.
 
-While Pi waits for the API to answer, the host is at 21 to 23% of a core: the indicator is drawn 12 times a second,
-and each time Pi lays out its whole screen (7 to 10 ms of the guest's CPU).
+While Pi waits for the API to answer, the host is at 18% of a core, with the indicator drawn four times a second.
+(Bytes are written four times a second then; what else Pi does in that time was not looked into.)
 
 A cold start is guest CPU: 9 s for Pi to draw its input screen, and 7.4 s when Node has its compile cache from a
 start before, as it has for Restart in the page (whether Pi's files are in the guest's cache makes 0.1 s). Node's profiler in the guest: 6.2 s of it are loading
@@ -197,9 +203,6 @@ threads (0.3 s of CPU each time); after that Pi is idle at 0.2 to 0.4% of a core
 - Pi's regular screen in place of its full screen (`tuiMode`): the later replies of a session take 1.3 to 1.5 s
   of the guest's CPU instead of 1.5 to 1.8 s. The full screen is Pi's default, and it keeps scrolling and
   selecting inside Pi.
-- Pi's working indicator at four frames a second instead of twelve, set by an extension (`setWorkingIndicator`):
-  waiting for the API costs 10 to 14% of a core instead of 21 to 23%, and a reply 15% less. But loading any
-  extension adds 2.7 s to a cold start (11.2 s instead of 8.5 s), and Pi looks different for it.
 - A guest with 1024 MiB of memory instead of 2048: the saved machine is 4 MB smaller packed and the page's process
   some 40 MB. It halves what the commands that Pi runs can use.
 - Removing the packages in `node_modules` that Pi never loads. Its own code is in one bundle (89 files) that

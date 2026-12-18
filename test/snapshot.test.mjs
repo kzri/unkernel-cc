@@ -124,6 +124,9 @@ test("the built snapshot is resumed: Pi is there at once and takes input", { ski
   assert.ok(await eventually(() => sent.length > 0, 15000), "a prompt is sent");
   assert.deepEqual(sent[0].messages.filter((m) => m.role !== "system").map((m) => [m.role, m.content[0].text]), [["user", "say pong"]], "the conversation starts with it");
   assert.ok(await eventually(() => /END-OF-MOCK-\d/.test(text), 15000), "and the reply is shown");
+  // The page's extension for Pi is loaded: the indicator beside "Working" is its slow one, not Pi's own (in Braille)
+  assert.equal(await machine.exec("ls ~/.pi/agent/extensions"), "unkernel-cc.js");
+  assert.ok(/[\u00b7\u2022\u25cf]\s*Working/.test(text.slice(before)) && !/[\u2800-\u28ff]/.test(text.slice(before)), `the working indicator: ${JSON.stringify(text.slice(before).match(/.\s*Working/g)?.slice(0, 6))}`);
   assert.equal(await machine.exec("test -e /tmp/zero || echo gone; grep MemFree /proc/meminfo | awk '{ print ($2 > 1700000) }'"), "gone\n1", "the file of zeros that emptied the free memory is gone, and the memory is free");
   // Node's cache of compiled code is there for the next start (Pi was started and left once before the one that was saved).
   assert.ok(Number(await machine.exec("du -sk /tmp/node-compile-cache | cut -f1")) > 1000, "the compile cache is in the saved machine");

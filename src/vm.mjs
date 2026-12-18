@@ -26,8 +26,9 @@ export const WORK = "/home/user/work";
 //   { mock: use the mock API, settings: more Pi settings (~/.pi/agent/settings.json), env: extra environment variables,
 //     askTrust: let Pi ask whether the work folder is trusted, memoryMiB, disk: LazyDisk options,
 //     kernel: more createKernel options, fetchImpl: a function to use instead of fetch() for API calls,
-//     cold: boot even if there is a snapshot, batchMs: how long the bridge holds the pieces of a reply together }
-// Anything that changes how the guest or Pi is set up (settings, env, askTrust, memoryMiB, kernel, workOnDisk)
+//     cold: boot even if there is a snapshot, batchMs: how long the bridge holds the pieces of a reply together,
+//     extension: false to start Pi without the extension below }
+// Anything that changes how the guest or Pi is set up (settings, env, askTrust, memoryMiB, kernel, workOnDisk, extension)
 // also means a boot: the snapshot was taken with the defaults.
 export async function createMachine(parts, { onBridge = () => {}, onFiles = () => {}, log = () => {}, files = [], test = {} } = {}) {
   let key = ""; // the API key. The bridge puts it on requests; the guest never gets it.
@@ -94,7 +95,7 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
   let vm = null, disk = null;
   let warm = null; // after a restore: the Pi that is already running, until spawn() takes it over
   let note = "";   // why a snapshot was not used, if one was there
-  const defaults = !(test.cold || test.settings || test.askTrust || test.memoryMiB || test.kernel || test.workOnDisk || Object.keys(test.env ?? {}).length);
+  const defaults = !(test.cold || test.settings || test.askTrust || test.memoryMiB || test.kernel || test.workOnDisk || test.extension === false || Object.keys(test.env ?? {}).length);
   if (parts.snapshot && diskImage?.buildId && defaults) {
     try {
       const wrongDisk = (buildId) => { if (buildId !== diskImage.buildId) throw new Error("it was taken on another disk image"); };
@@ -141,6 +142,7 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
   const models = { providers: { anthropic: { baseUrl: BRIDGE_URL, apiKey: PLACEHOLDER_KEY } } };
   if (!restored) { // a restored Pi has read them already
     for (const [name, value] of [["settings.json", settings], ["models.json", models]]) await vm.exec("sh", ["-c", `mkdir -p ${CONFIG} && cat > ${CONFIG}/${name}`], { input: JSON.stringify(value) });
+    if (test.extension !== false) await vm.exec("sh", ["-c", `mkdir -p ${CONFIG}/extensions && cat > ${CONFIG}/extensions/unkernel-cc.js`], { input: EXTENSION });
   }
   const kernelVersion = (await vm.exec("uname", ["-r"])).stdout.trim();
   const agentEnv = { PI_OFFLINE: "1", PI_CLIPBOARD_OSC52: "1", ...test.env };
@@ -350,6 +352,18 @@ const AGENT = "pi";
 const CONTROL_SEQUENCES = /\x1b\[[0-9;?<=>]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][0-9A-B]|\x1b[=>78]/g; // in terminal output: CSI, OSC, character sets, keypad and cursor saves
 const CONFIG = "/home/user/.pi/agent";
 const PLACEHOLDER_KEY = "placeholder";
+// An extension for Pi, which it loads from its settings folder when it starts. It slows the indicator that Pi shows
+// beside "Working" while it waits for the model: Pi's own has ten frames, 80 ms apart, and Pi lays out its whole
+// screen for each, which in this guest is a fifth of a core for as long as the model thinks. Four frames, 250 ms
+// apart, in the colours of Pi's theme.
+const EXTENSION = `// Written by the page (unkernel-cc, src/vm.mjs).
+export default function (pi) {
+  pi.on("session_start", (_event, ctx) => {
+    const { theme } = ctx.ui;
+    ctx.ui.setWorkingIndicator({ frames: [theme.fg("dim", "\u00b7"), theme.fg("muted", "\u2022"), theme.fg("accent", "\u25cf"), theme.fg("muted", "\u2022")], intervalMs: 250 });
+  });
+}
+`;
 // The rehearsal before the machine is saved (snapshot() above): the prompt (the mock API answers "mock-tool: x"
 // with a request to run x), the keys typed and deleted again afterwards, and what Pi says once /new has taken effect.
 const REHEARSAL_PROMPT = "mock-tool: echo ready";
