@@ -13,25 +13,29 @@ below, they were measured in turns.
 
 | | Claude Code | Freehand | Pi |
 | --- | --- | --- | --- |
-| Size of the HTML | 364 MB | 113 MB | 141 MB |
+| Size of the HTML | 364 MB | 113 MB | 136 MB |
 | The disk: content / packed | 420 / 192 MB | 148 / 40 MB | 187 / 52 MB |
-| The saved machine, packed | 70 MB | 33 MB | 40-44 MB |
-| First paint (the key screen, which fades in) | 0.13-0.30 s | 0.13-0.14 s | 0.13-0.18 s |
-| Page open to ready for input | 1.2-1.7 s | 0.55-0.67 s | 0.67-0.69 s |
-| A key appears on screen after | 64 ms | 50-70 ms | 22-32 ms |
-| The first key after the page is opened | | 76 ms | 35-38 ms |
-| Twelve Japanese characters, entered at once | | 91 ms | 58-65 ms |
-| A key with two replies on the screen | | 75 ms | 20-23 ms |
-| Enter to request sent, first prompt / later prompts | 1.8 s / 0.39 s | 0.5 s / 0.36-0.43 s | 0.18-0.23 s / 0.11-0.14 s |
-| Enter to first text of the reply, first / later | 2.5 s / 1.1 s | 0.9-1.3 s / 1.1 s | 0.22-0.29 s / 0.17-0.19 s |
-| A command run by the bash tool, in a row: average / longest | 1.0 s / 1.4-1.8 s | 0.28 s / 0.38 s | 0.16 s / 0.28 s |
+| The saved machine, packed | 70 MB | 33 MB | 39 MB |
+| First paint (the key screen, which fades in) | 0.13-0.30 s | 0.13-0.14 s | 0.13-0.14 s |
+| Page open to ready for input | 1.2-1.7 s | 0.55-0.67 s | 0.59-0.63 s |
+| A key appears on screen after | 64 ms | 50-70 ms | 21-23 ms |
+| The first key after the page is opened | | 76 ms | 32-33 ms |
+| Twelve Japanese characters, entered at once | | 91 ms | 56-61 ms |
+| A key with two replies on the screen | | 75 ms | 20-22 ms |
+| Enter to request sent, first prompt / later prompts | 1.8 s / 0.39 s | 0.5 s / 0.36-0.43 s | 0.19-0.22 s / 0.10-0.15 s |
+| Enter to first text of the reply, first / later | 2.5 s / 1.1 s | 0.9-1.3 s / 1.1 s | 0.24-0.27 s / 0.17-0.20 s |
+| A reply of 7.5 s: CPU of the host, first / later | | 7.6-8.0 s / 5.7-6.0 s | 4.1-4.4 s / 3.4-3.8 s |
+| A command run by the bash tool, in a row: average / longest | 1.0 s / 1.4-1.8 s | 0.28 s / 0.38 s | 0.16 s / 0.25 s |
 | One such command with its prompt and replies | 5 s | 4.2 s | 3.6 s |
-| Cold: ready for input | 5.9-6.2 s | 3.4-4.0 s | 9.2-9.8 s |
-| Host CPU, idle at the prompt / after a reply (% of one core) | 2.2-2.5 / 1.1-1.4 | 3.5 / 3.2 | 0.2-0.3 / 0.1-0.4 |
-| Host CPU while a reply streams | 30 | 50 | 73-78 |
-| Host CPU with the tab hidden (paused) | 0.1 | 0.2 | 0.1-0.2 |
-| Memory of the browser, all processes | 1250-1810 MB | 1505-1540 MB | 1310-1730 MB |
+| Cold: ready for input | 5.9-6.2 s | 3.4-4.0 s | 8.7-9.9 s |
+| Host CPU, idle at the prompt / after a reply (% of one core) | 2.2-2.5 / 1.1-1.4 | 3.5 / 3.2 | 0.2-0.4 / 0.2 |
+| Host CPU while a reply streams | 30 | 50 | 41-50 |
+| Host CPU while waiting for the API to answer | 30 | | 21-23 |
+| Host CPU with the tab hidden (paused) | 0.1 | 0.2 | 0.3-0.5 |
+| Memory of the browser, all processes | 1250-1810 MB | 1505-1540 MB | 1480-1690 MB |
 | Memory in use in the guest after a few prompts | about 330 MB | about 110 MB | about 90 MB |
+
+Of the browser's memory, the page's own process has 530 to 670 MB; the rest are the browser's other processes.
 
 Freehand showed a reply a paragraph at a time, so its "first text" was a first paragraph (the mock sends one every
 0.3 s); Pi and Claude Code show words as they come.
@@ -44,7 +48,8 @@ list draws 2000 rows at most.
 
 ## Pi and Freehand side by side
 
-Before the page moved to Pi, both were booted cold under Node, in turns, with the same steps (three runs each):
+Before the page moved to Pi, and before anything was tuned for it, both were booted cold under Node, in turns, with
+the same steps (three runs each):
 
 | | Freehand | Pi |
 | --- | --- | --- |
@@ -59,8 +64,8 @@ Before the page moved to Pi, both were booted cold under Node, in turns, with th
 | Memory in use in the guest | 141 MB | 83 MB |
 
 Freehand drew its whole screen in Python for every key and for every redraw; Pi writes the lines that changed, and
-Node compiles what runs often. What a reply costs is the same: Pi draws for every piece of it and writes four times
-as much to the terminal (300 KB against 75 KB in a session with two replies). Pi is the larger of the two: Node.js
+Node compiles what runs often. What a reply cost was the same then: Pi drew for every piece of it and wrote four
+times as much to the terminal (300 KB against 75 KB in a session with two replies). Pi is the larger of the two: Node.js
 is 47 MB and npm installs 172 MB for Pi (the libraries of other model providers among them, OpenAI's alone
 35 MB), of which 89 MB are kept; the disk has 187 MB on it against 148 MB.
 
@@ -147,36 +152,61 @@ is 47 MB and npm installs 172 MB for Pi (the libraries of other model providers 
 
 ## Where the remaining time goes
 
-Of the 0.67 to 0.69 s to the input screen: the browser has read the 141 MB file after 0.43 s (the snapshot is being
-unpacked in the worker meanwhile), the parts are unpacked after 0.53 s, the machine is restored after 0.66 s, and
-taking over Pi and playing its screen into the terminal takes the rest.
+Of the 0.59 to 0.61 s to the input screen: the browser has read the 136 MB file after 0.38 to 0.40 s (the snapshot
+is being unpacked in the worker meanwhile), the parts are unpacked after 0.45 to 0.48 s, the machine is restored
+after 0.56 to 0.58 s, and taking over Pi and playing its screen into the terminal takes the rest.
 
-While a reply streams, the host is at 73 to 78% of a core: Pi draws for every piece of the reply, and the mock
-sends forty a second. A reply that the mock sends in 7.5 s has arrived after 8.3 to 8.5 s under Node and is all on
-screen 9.1 to 9.4 s after Enter in the page, where the mock's own timers share a thread with the machine. The first
-reply after a resume takes 4.4 s of the guest's CPU and the next 3.6 s, most likely because unkernel translates the
-guest's code again after every load, and with it the code that Node had compiled.
+While a reply streams, the host is at 41 to 50% of a core, and nearly all of what Pi does then is drawing its
+screen, ten times a second for the reply and twelve times for the indicator that turns beside it. A reply that the
+mock sends in 7.5 s has arrived after 8.2 to 8.4 s under Node (the mock's own timers run late there) and is all on
+screen 9.0 to 9.6 s after Enter in the page, where they share a thread with the machine. The first reply after a
+resume takes a tenth more CPU than the next, most likely because unkernel translates the guest's code again after
+every load, and with it the code that Node had compiled.
 
-A cold start is guest CPU: 9 s for Pi to draw its input screen (7 s when it is started a second time, with its
-files in the guest's cache), and then what the rehearsal spares a resumed session.
+While Pi waits for the API to answer, the host is at 21 to 23% of a core: the indicator is drawn 12 times a second,
+and each time Pi lays out its whole screen (7 to 10 ms of the guest's CPU).
 
-Some 5 to 10 s after a resume there is one burst of about a second of CPU; after that Pi is idle at 0.2 to 0.3%
-of a core.
+A cold start, which is also what Restart does, is guest CPU: 9 s for Pi to draw its input screen (7.3 s when it is
+started a second time, with its files in the guest's cache). Node's profiler in the guest: 6.2 s of it are loading
+Pi's 89 files of code, 2.6 s to compile and link them and 3.5 s to run what they do when loaded. Then comes what the
+rehearsal spares a resumed session.
+
+In the first 3 s after a resume, and once more some 6 to 12 s after it, Node's garbage collector runs on its own
+threads (0.3 s of CPU each time); after that Pi is idle at 0.2 to 0.4% of a core.
 
 ## Tried, without gain
 
 - Node's flags (`NODE_OPTIONS`, cold starts in turns): `--single-threaded` and `--no-opt` measured the same as
   none. With `--jitless` no request left Pi within a minute.
-- Node's cache of compiled code (`NODE_COMPILE_CACHE`): a second start takes 7.1 s with it and 7.0 s without.
-- Pi's regular screen in place of its full screen (`tuiMode`): a reply takes 2.8 to 3.2 s of the guest's CPU
-  instead of 3.6 to 3.8 s, and 5.6 to 5.7 s of the host's instead of 5.9 to 6.2 s; keys are the same. Not taken:
-  the full screen is Pi's default, and it keeps scrolling and selecting inside Pi.
-- From the time this page ran Freehand or Claude Code, and not measured again: a guest with 1024 or 512 MiB of
-  memory instead of 2048 (the saved machine was 2 MB smaller), zstd in place of gzip (the HTML would be some 18%
-  smaller, but Chrome's `DecompressionStream` unpacks neither zstd nor brotli, so the page would have to bring a
-  decoder), storing a page of the saved machine's memory once when it occurs twice (0.3 MB of 178 MB did), more
-  guest memory, the work folder on the guest's disk instead of 9p, read-ahead on the disk and batching the
-  bridge's writes; unkernel's own JIT off was about nine times slower.
+- Node's cache of compiled code (`NODE_COMPILE_CACHE`), with Pi left by Ctrl-D so that Node writes it: a second
+  start takes 7.2 s with it and without. The cache is 2.6 MB; the way Pi's files are loaded seems not to use it.
+- A rehearsal sixteen times as long as the first one, in place of six times: the same.
+- Pi left idle for a minute before the snapshot, so that Node gives memory back: the saved machine was 40 MB
+  instead of 44.5 MB, but the keys typed first after a resume appeared after 38 to 43 ms instead of 20 ms. With the
+  rehearsal's typing repeated after the minute, the first reply took 2.2 to 2.5 s of CPU instead of 2.0 to 2.1 s.
+  Idle for 20 s: 2 MB smaller, the first key and the first request each 10 ms later.
+- The disk holding on to the last 8 MB of the chunks it has inflated, in place of all of them (23 MB in a
+  session then, 80 MB after a cold start): the page's process measured 656 to 661 MB with and 652 to 658 MB
+  without.
+
+## Looked at and not taken
+
+- Pi's regular screen in place of its full screen (`tuiMode`): the later replies of a session take 1.3 to 1.5 s
+  of the guest's CPU instead of 1.5 to 1.8 s. The full screen is Pi's default, and it keeps scrolling and
+  selecting inside Pi.
+- Pi's working indicator at four frames a second instead of twelve, set by an extension (`setWorkingIndicator`):
+  waiting for the API costs 10 to 14% of a core instead of 21 to 23%, and a reply 15% less. But loading any
+  extension adds 2.7 s to a cold start (11.2 s instead of 8.5 s), and Pi looks different for it.
+- A guest with 1024 MiB of memory instead of 2048: the saved machine is 4 MB smaller packed and the page's process
+  some 40 MB. It halves what the commands that Pi runs can use.
+- Removing the packages in `node_modules` that Pi never loads. Its own code is in one bundle (89 files) that
+  holds all of them but two; the 60 MB of packages beside it are for extensions that import Pi's packages. An
+  extension written in the page would stop working.
+- zstd in place of gzip (from the time this page ran Freehand: the HTML would be some 18% smaller): Chrome's
+  `DecompressionStream` unpacks neither zstd nor brotli, so the page would have to bring a decoder.
+- From the time this page ran Freehand or Claude Code, and not measured again: storing a page of the saved
+  machine's memory once when it occurs twice (0.3 MB of 178 MB did), more guest memory, the work folder on the
+  guest's disk instead of 9p, read-ahead on the disk; unkernel's own JIT off was about nine times slower.
 
 ## Before: Freehand and Claude Code
 
@@ -198,5 +228,6 @@ npm run bench:startup    # disk reads and the terminal path during a cold start,
 npm run bench:idle       # host CPU: idle, while a reply streams, paused (COLD=1: after a boot)
 npm run bench:tools      # starting programs, and 25 commands run by Pi's bash tool
 COLD=1 npm run bench -- label '{"NODE_OPTIONS":"--single-threaded"}'    # a session with another setting of Node
+npm run bench -- label '{}' 2 '{"batchMs":0}'                           # a session with the pieces of a reply passed on as they come
 node scripts/e2e.mjs many    # a work folder with 3000 files
 ```
