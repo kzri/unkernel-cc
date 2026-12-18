@@ -24,13 +24,14 @@ below, they were measured in turns.
 | A key with two replies on the screen | | 75 ms | 20-22 ms |
 | Enter to request sent, first prompt / later prompts | 1.8 s / 0.39 s | 0.5 s / 0.36-0.43 s | 0.19-0.22 s / 0.10-0.15 s |
 | Enter to first text of the reply, first / later | 2.5 s / 1.1 s | 0.9-1.3 s / 1.1 s | 0.24-0.27 s / 0.17-0.20 s |
-| A reply of 7.5 s: CPU of the host, first / later | | 7.6-8.0 s / 5.7-6.0 s | 4.1-4.4 s / 3.4-3.8 s |
+| A reply of 7.5 s: CPU of the host, first / later | | 7.6-8.0 s / 5.7-6.0 s | 3.9-4.1 s / 3.3-3.5 s |
 | A command run by the bash tool, in a row: average / longest | 1.0 s / 1.4-1.8 s | 0.28 s / 0.38 s | 0.16 s / 0.25 s |
 | One such command with its prompt and replies | 5 s | 4.2 s | 3.6 s |
 | Cold: ready for input | 5.9-6.2 s | 3.4-4.0 s | 8.7-9.9 s |
+| Restart in the page: ready for input | | 3.4 s, libraries 14 s later | 7.5-7.9 s |
 | Host CPU, idle at the prompt / after a reply (% of one core) | 2.2-2.5 / 1.1-1.4 | 3.5 / 3.2 | 0.2-0.4 / 0.2 |
 | Host CPU while a reply streams | 30 | 50 | 41-50 |
-| Host CPU while waiting for the API to answer | 30 | | 21-23 |
+| Host CPU while waiting for the API to answer | 30 | | 18 |
 | Host CPU with the tab hidden (paused) | 0.1 | 0.2 | 0.3-0.5 |
 | Memory of the browser, all processes | 1250-1810 MB | 1505-1540 MB | 1480-1690 MB |
 | Memory in use in the guest after a few prompts | about 330 MB | about 110 MB | about 90 MB |
@@ -183,7 +184,10 @@ Pi's 89 files of code, 2.6 s to compile and link them and 3.5 s to run what they
 rehearsal spares a resumed session.
 
 In the first 3 s after a resume, and once more some 6 to 12 s after it, Node's garbage collector runs on its own
-threads (0.3 s of CPU each time); after that Pi is idle at 0.2 to 0.4% of a core.
+threads (0.3 s of CPU each time); after that Pi is idle at 0.2 to 0.4% of a core. The page's own measurement
+sends its first prompt some 7 s after the resume, and from one build of the saved machine to the next that request
+leaves after 0.19 to 0.35 s (under Node, where it is sent later, after 0.17 to 0.20 s): where the collector's work
+falls differs with the state Node was saved in.
 
 ## Tried, without gain
 
@@ -203,8 +207,13 @@ threads (0.3 s of CPU each time); after that Pi is idle at 0.2 to 0.4% of a core
 - Pi's regular screen in place of its full screen (`tuiMode`): the later replies of a session take 1.3 to 1.5 s
   of the guest's CPU instead of 1.5 to 1.8 s. The full screen is Pi's default, and it keeps scrolling and
   selecting inside Pi.
-- A guest with 1024 MiB of memory instead of 2048: the saved machine is 4 MB smaller packed and the page's process
-  some 40 MB. It halves what the commands that Pi runs can use.
+- A guest with 1024 MiB of memory instead of 2048, in turns: the saved machine is 0.4 MB smaller packed and the
+  page's process has 600 to 620 MB instead of 630 to 634 MB. It halves what the commands that Pi runs can use:
+  Node's own limit for its heap is 547 MB instead of 1099 MB, and `/tmp` holds 499 MB instead of 1003 MB. (A
+  first measurement gave 4 MB and 40 MB; it compared two builds, and those differ by as much.)
+- A second Pi in the saved machine, started and idle, for Restart to take over at once (the first time): the
+  saved machine is 56 MB packed instead of 39 MB, the HTML 23 MB larger, and 70 MB more of the guest's memory are
+  in use. Restart is rare, and it takes 7.5 s without.
 - Removing the packages in `node_modules` that Pi never loads. Its own code is in one bundle (89 files) that
   holds all of them but two; the 60 MB of packages beside it are for extensions that import Pi's packages. An
   extension written in the page would stop working.
