@@ -14,6 +14,7 @@ import { ANTHROPIC, browserHeaders, keyHeaders } from "./api.mjs";
 const DROP_REQUEST = ["host", "connection", "content-length", "transfer-encoding", "accept-encoding", "keep-alive", "expect", "user-agent", "origin", "referer", "anthropic-dangerous-direct-browser-access"];
 const REASON = { 200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 413: "Payload Too Large", 429: "Too Many Requests", 500: "Internal Server Error", 529: "Overloaded" };
 const DROP_RESPONSE = ["content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive"];
+const UNHELD = 4; // the pieces of a response that are passed on at once whatever batchMs says
 
 export function apiBridge({ upstream = ANTHROPIC, gateway = false, getKey = () => "", log = () => {}, fetchImpl = (...a) => fetch(...a), batchMs = 0 } = {}) {
   return async (c) => {
@@ -95,17 +96,17 @@ export function apiBridge({ upstream = ANTHROPIC, gateway = false, getKey = () =
       // Pass on what arrives as it arrives, but not more often than every batchMs (a number, or a function that
       // gives it for this response): what arrives sooner than that after the last piece waits and goes along with
       // the next. The bytes and their order are untouched. (A streamed reply comes in dozens of pieces a second,
-      // and an agent that draws its screen for each of them draws it less often this way; the first piece is never
-      // held back.)
+      // and an agent that draws its screen for each of them draws it less often this way.) The first pieces of a
+      // response are never held back: a reply begins with its head, and the first of its text follows closely.
       const every = typeof batchMs === "function" ? batchMs() : batchMs;
       const from = res.body.getReader();
-      let held = [], passedAt = -Infinity, timer = 0, writing = Promise.resolve(), failed = null;
+      let held = [], passedAt = -Infinity, passes = 0, timer = 0, writing = Promise.resolve(), failed = null;
       const pass = () => {
         clearTimeout(timer); timer = 0;
         if (!held.length) return;
         const bytes = held.length === 1 ? held[0] : new Uint8Array(held.reduce((n, piece) => n + piece.length, 0));
         if (held.length > 1) { let at = 0; for (const piece of held) { bytes.set(piece, at); at += piece.length; } }
-        held = []; passedAt = performance.now();
+        held = []; passedAt = performance.now(); passes++;
         writing = writing.then(() => writer.write(bytes)).catch((err) => { failed ??= err; });
       };
       for (;;) {
@@ -114,7 +115,7 @@ export function apiBridge({ upstream = ANTHROPIC, gateway = false, getKey = () =
         if (done) break;
         held.push(value);
         const wait = every - (performance.now() - passedAt);
-        if (wait <= 0) pass(); else timer ||= setTimeout(pass, wait);
+        if (wait <= 0 || passes < UNHELD) pass(); else timer ||= setTimeout(pass, wait);
       }
       pass();
       await writing;

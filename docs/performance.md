@@ -91,9 +91,9 @@ is 47 MB and npm installs 172 MB for Pi (the libraries of other model providers 
     request carries the first prompt only.
 - **The pieces of a reply reach Pi together** (`src/bridge.mjs`). Pi draws its screen for every piece of a reply
   that reaches it on its own, and three quarters of the CPU a reply costs it is drawing (Node's profiler in the
-  guest: 2.6 of 3.5 s). The API sends dozens of pieces a second, the mock forty. The bridge passes the first on at
-  once and after that at most every 0.1 s, with whatever has arrived meanwhile; the bytes and their order are not
-  touched. Measured in turns on the resumed machine, the first reply takes 2.0 to 2.1 s of the guest's CPU instead
+  guest: 2.6 of 3.5 s). The API sends dozens of pieces a second, the mock forty. The bridge passes the first four
+  on at once (the head of a reply and the first of its text) and after that at most every 0.1 s, with whatever has
+  arrived meanwhile; the bytes and their order are not touched. Measured in turns on the resumed machine, the first reply takes 2.0 to 2.1 s of the guest's CPU instead
   of 3.0 to 3.4 s and 3.8 s of the host's instead of 5.8 to 6.1 s, the second 1.8 to 2.2 s instead of 2.5 to 2.8 s.
   Held for 0.05 s a reply cost a fifth more than that, for 0.15 s a tenth less. The rehearsal before the snapshot
   is not held back: it is there to have Pi draw often.
