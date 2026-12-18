@@ -102,6 +102,11 @@ is 47 MB and npm installs 172 MB for Pi (the libraries of other model providers 
   of 3.0 to 3.4 s and 3.8 s of the host's instead of 5.8 to 6.1 s, the second 1.8 to 2.2 s instead of 2.5 to 2.8 s.
   Held for 0.05 s a reply cost a fifth more than that, for 0.15 s a tenth less. The rehearsal before the snapshot
   is not held back: it is there to have Pi draw often.
+- **Node's compile cache is in the saved machine** (`snapshot()` in `src/vm.mjs`). Node keeps the code it has
+  compiled for a program and reads it at the next start, but writes it only when the program exits, and the Pi
+  that is saved never does. So the build starts Pi once before that and leaves it again. The cache (2.6 MB) is in
+  `/tmp`, which is in memory and so in the saved machine. Restart in the page shows Pi's input screen after 7.4 to
+  7.5 s instead of 8.4 to 8.5 s.
 - **A resumed terminal is shown the last screen, not all that was written** (`terminalPrelude` in
   `src/snapshot.mjs`). Before the machine is saved, Pi is made to draw its whole screen once more (it does when its
   terminal changes size). Of everything it wrote before that, the page plays only what it set in the terminal (the
@@ -166,8 +171,8 @@ every load, and with it the code that Node had compiled.
 While Pi waits for the API to answer, the host is at 21 to 23% of a core: the indicator is drawn 12 times a second,
 and each time Pi lays out its whole screen (7 to 10 ms of the guest's CPU).
 
-A cold start, which is also what Restart does, is guest CPU: 9 s for Pi to draw its input screen (7.3 s when it is
-started a second time, with its files in the guest's cache). Node's profiler in the guest: 6.2 s of it are loading
+A cold start is guest CPU: 9 s for Pi to draw its input screen, and 7.4 s when Node has its compile cache from a
+start before, as it has for Restart in the page (whether Pi's files are in the guest's cache makes 0.1 s). Node's profiler in the guest: 6.2 s of it are loading
 Pi's 89 files of code, 2.6 s to compile and link them and 3.5 s to run what they do when loaded. Then comes what the
 rehearsal spares a resumed session.
 
@@ -178,8 +183,6 @@ threads (0.3 s of CPU each time); after that Pi is idle at 0.2 to 0.4% of a core
 
 - Node's flags (`NODE_OPTIONS`, cold starts in turns): `--single-threaded` and `--no-opt` measured the same as
   none. With `--jitless` no request left Pi within a minute.
-- Node's cache of compiled code (`NODE_COMPILE_CACHE`), with Pi left by Ctrl-D so that Node writes it: a second
-  start takes 7.2 s with it and without. The cache is 2.6 MB; the way Pi's files are loaded seems not to use it.
 - A rehearsal sixteen times as long as the first one, in place of six times: the same.
 - Pi left idle for a minute before the snapshot, so that Node gives memory back: the saved machine was 40 MB
   instead of 44.5 MB, but the keys typed first after a resume appeared after 38 to 43 ms instead of 20 ms. With the

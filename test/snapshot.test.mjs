@@ -125,6 +125,8 @@ test("the built snapshot is resumed: Pi is there at once and takes input", { ski
   assert.deepEqual(sent[0].messages.filter((m) => m.role !== "system").map((m) => [m.role, m.content[0].text]), [["user", "say pong"]], "the conversation starts with it");
   assert.ok(await eventually(() => /END-OF-MOCK-\d/.test(text), 15000), "and the reply is shown");
   assert.equal(await machine.exec("test -e /tmp/zero || echo gone; grep MemFree /proc/meminfo | awk '{ print ($2 > 1700000) }'"), "gone\n1", "the file of zeros that emptied the free memory is gone, and the memory is free");
+  // Node's cache of compiled code is there for the next start (Pi was started and left once before the one that was saved).
+  assert.ok(Number(await machine.exec("du -sk /tmp/node-compile-cache | cut -f1")) > 1000, "the compile cache is in the saved machine");
   // The snapshot holds one Pi. Once that has exited, the next one is started.
   agent.kill();
   assert.ok(await eventually(() => ended), "it exits when asked");

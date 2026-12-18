@@ -209,6 +209,30 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
     // Markdown), some typing and a new session leave all of that done in the saved machine, with no conversation.
     // settleMs: how long to let Pi run at its input screen at least. progress(text) is called once a second while waiting.
     async snapshot({ buildId, deflate, cols = 120, rows = 40, timeoutMs = 240_000, settleMs = 5_000, progress = () => {} }) {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      // First, Pi is started once only to be left again. Node keeps the code it has compiled for a program in a
+      // cache and reads it at the next start, but it writes that cache when the program exits, and the Pi that is
+      // saved never does. The cache is in /tmp, which is in memory and so in the saved machine (2.6 MB): Restart
+      // in the page then shows Pi's input screen after 7.4 s instead of 8.9 s.
+      {
+        let text = "", gone = false;
+        const first = await vm.spawn(AGENT, [], { cwd: WORK, cols, rows, env: agentEnv });
+        const decoder = new TextDecoder("latin1");
+        first.output.pipeTo(new WritableStream({ write(chunk) {
+          const piece = decoder.decode(chunk);
+          text = (text + piece.replace(CONTROL_SEQUENCES, "")).slice(-4000);
+          if (piece.includes(DEVICE_ATTRIBUTES_QUERY)) first.write(DEVICE_ATTRIBUTES_ANSWER).catch(() => {});
+        } })).catch(() => {});
+        first.ended.then(() => { gone = true; }, () => { gone = true; });
+        const began = performance.now();
+        const until = async (done, what) => { while (!done()) { if (performance.now() - began > 90_000) throw new Error(`Pi's first start did not get to ${what} (${JSON.stringify(text.slice(-200))})`); await sleep(100); } };
+        await until(() => INPUT_SCREEN.test(text) || gone, "its input screen");
+        if (gone) throw new Error(`Pi exited when it was first started (${JSON.stringify(text.slice(-200))})`);
+        await sleep(1500);
+        for (let n = 0; n < 3 && !gone; n++) { await first.write("\x04").catch(() => {}); await sleep(400); } // Ctrl-D: leave
+        await until(() => gone, "its end");
+        progress(`Node's compile cache after Pi's first start: ${(await vm.exec("sh", ["-c", "du -sk /tmp/node-compile-cache 2>/dev/null | cut -f1"])).stdout.trim() || 0} KB`);
+      }
       // What Pi has mapped from files (Node itself, for the most part: 49 MB) is on the disk as well and need not
       // be in the saved machine too. Most of it was for starting: in a session Pi uses 18 MB of it. So when Pi
       // makes its first API call, and has started with that, those pages are put out of memory (as far as the
@@ -241,7 +265,6 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
       } })).catch(() => {});
       proc.ended.then(() => { ended = true; }, () => { ended = true; });
       const start = performance.now();
-      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const waitFor = async (done, what) => {
         while (!(await done())) {
           const state = () => `${bytes} bytes written, the last ${((performance.now() - last) / 1000).toFixed(1)} s ago, ${calls[1]} of ${calls[0]} API calls ended, ending with ${JSON.stringify(seen.slice(-200))}`;
@@ -332,6 +355,7 @@ const PLACEHOLDER_KEY = "placeholder";
 const REHEARSAL_PROMPT = "mock-tool: echo ready";
 const REHEARSAL_KEYS = "The quick brown fox jumps over the lazy dog 0123456789 日本語の入力を試します。";
 const NEW_SESSION = /New\s*session\s*started/;
+const INPUT_SCREEN = /\/\s*commands/; // in the key hints under Pi's name, which it draws with its input field
 const REHEARSAL_REPLY = `## Rehearsal
 
 This reply is never shown: it only has Pi draw what a reply is **usually** made of, with \`code\`, *emphasis* and a [link](https://example.com/).
