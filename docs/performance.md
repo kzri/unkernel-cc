@@ -71,8 +71,7 @@ is 47 MB and npm installs 172 MB for Pi (the libraries of other model providers 
   restores that and takes over the running Pi. The snapshot is tied to its disk image by a build id; without
   a match, or with any switch that changes the setup, the page boots as before.
   - The saved state is stored in gzipped segments of 16 MB and inflated one at a time.
-  - The guest's file cache is not saved, and what Pi has mapped from files for the most part neither (below): a
-    resumed session reads 23 MB of the disk (80 MB cold).
+  - The guest's file cache is not saved, so a resumed session reads only 5 MB of the disk (80 MB cold).
   - Each restore gets fresh kernel randomness.
 - **Pi answers one prompt before the snapshot is taken** (`snapshot()` in `src/vm.mjs`). Pi loads the code for a
   request when the first one is made, and Node compiles a function once it has run often. A Pi that has done nothing
@@ -109,14 +108,17 @@ is 47 MB and npm installs 172 MB for Pi (the libraries of other model providers 
   pointer crosses the terminal all the time, so the terminal does not take that mode (1003). Presses, the wheel
   and movement with a button held (modes 1000 and 1002) are reported as before, so clicking, scrolling and
   selecting work; what Pi would mark under a resting pointer is not marked.
-- **What Pi has mapped from files is not in the saved machine** (`src/vm.mjs`). A quarter of the memory with
+- **What Pi mapped from files to start is not in the saved machine** (`src/vm.mjs`). A quarter of the memory with
   content in the saved machine was the same as blocks of the disk: 46 MB, 18 MB packed, most of it Node's own
-  code, which Pi has mapped from its file. Since it started, Pi has used 18 MB of that (the kernel can tell:
-  `clear_refs`, then `Referenced` in `smaps`); the rest was for starting. Before the snapshot the build makes the
-  guest short of memory, step by step, with a file of zeros in memory: the kernel then lets go of pages that it
-  can read from the disk again, all but 15 MB of them. A resumed Pi reads back what it uses: 23 MB of the disk in
-  a session instead of 5 MB. The saved machine is 35 MB packed instead of 44 MB and the HTML 131 MB instead of
-  143 MB; keys and replies measure the same, the first key 27 to 34 ms instead of 20 ms.
+  code, which Pi has mapped from its file. Once it has started, Pi uses 18 MB of that (the kernel can tell:
+  `clear_refs`, then `Referenced` in `smaps`). When Pi makes its first API call during the build, and has started
+  with that, the build makes the guest short of memory, step by step, with a file of zeros in memory: the kernel
+  then lets go of pages that it can read from the disk again, all but 15 MB of them. Only then is the call
+  answered, and what the rehearsal uses is read back. The saved machine is 39 MB packed instead of 44 MB and the
+  HTML 136 MB instead of 143 MB, and nothing measures slower.
+  - Done after the rehearsal instead, the saved machine was 35 MB, but a resumed Pi had to read back what it
+    uses (23 MB of the disk instead of 5 MB): the first text of the first reply came after 0.34 to 0.36 s instead
+    of 0.25 to 0.27 s, and keys typed in the first seconds after 42 ms instead of 22 ms.
 - **Free memory is emptied before the snapshot is taken** (`src/vm.mjs`). Memory that was freed keeps what was in
   it. A file of zeros that fills the free memory, and is removed again, leaves it empty.
 - **Source maps and type declarations are left out** (`scripts/mkdisk.mjs`). Of the 172 MB that npm installs for

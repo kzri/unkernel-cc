@@ -1,6 +1,6 @@
 // A disk image that is unpacked only where it is read.
 //
-// The Pi disk is 187 MB unpacked, but a resumed session reads about 23 MB of it and a cold start about
+// The Pi disk is 187 MB unpacked, but a resumed session reads about 5 MB of it and a cold start about
 // 80 MB. Unpacking the whole image up front costs time and that much memory. Here the image is stored as independently gzipped
 // chunks, and a chunk is inflated the first time one of its blocks is read. Writes go to an overlay in memory, so
 // the image itself is never changed (reloading the page gives the original disk back).

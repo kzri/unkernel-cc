@@ -118,7 +118,7 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
     }
   }
   const restored = !!vm;
-  delete parts.snapshot; // not needed again (35 MB)
+  delete parts.snapshot; // not needed again (39 MB)
   if (!vm) {
     disk = openDisk();
     vm = await createKernel({ ...options(disk), memoryMiB: test.memoryMiB ?? MEMORY_MIB });
@@ -209,7 +209,21 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
     // Markdown), some typing and a new session leave all of that done in the saved machine, with no conversation.
     // settleMs: how long to let Pi run at its input screen at least. progress(text) is called once a second while waiting.
     async snapshot({ buildId, deflate, cols = 120, rows = 40, timeoutMs = 240_000, settleMs = 5_000, progress = () => {} }) {
-      rehearsal = rehearsalApi();
+      // What Pi has mapped from files (Node itself, for the most part: 49 MB) is on the disk as well and need not
+      // be in the saved machine too. Most of it was for starting: in a session Pi uses 18 MB of it. So when Pi
+      // makes its first API call, and has started with that, those pages are put out of memory (as far as the
+      // kernel lets go of them: all but 15 MB), and only then is the call answered. What the rehearsal uses from
+      // there on is read back from the disk and is in the saved machine, 30 MB in all; the saved machine is 5 MB
+      // smaller packed. (Put out after the rehearsal, it was 9 MB smaller, but a resumed Pi then had to read
+      // back what it uses: the first text of the first reply came 0.06 s later, and 23 MB of the disk were read.)
+      let pid = "", out = null;
+      const pagesOut = async () => {
+        pid = (await vm.exec("sh", ["-c", `for d in /proc/[0-9]*; do [ "$(cat $d/comm 2>/dev/null)" = ${AGENT} ] && echo \${d#/proc/}; done`])).stdout.trim().split("\n")[0]; // (BusyBox's pgrep -x does not go by this name)
+        if (!pid) throw new Error(`no process named ${AGENT} in the guest`);
+        progress((await vm.exec("sh", ["-c", FILE_PAGES_OUT.replaceAll("PID", pid)], { user: "root" })).stdout.trim());
+      };
+      const reply = rehearsalApi();
+      rehearsal = async (...request) => { await (out ??= pagesOut()); return reply(...request); };
       const chunks = [];
       let bytes = 0, last = performance.now(), ended = false, seen = "";
       // The prompt is given as an argument, not typed: a typed one would stay in the list that the up arrow goes through.
@@ -247,13 +261,7 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
       await waitFor(() => NEW_SESSION.test(seen), "a new session after the rehearsal");
       await vm.exec("rm", ["-rf", `${CONFIG}/sessions`]); // the rehearsal is not a session to come back to
       listener.kill?.(); // it would not survive the restore; a new one is started then
-      // What Pi has mapped from files (Node itself, for the most part: 49 MB) is put out of memory, as far as the
-      // kernel lets go of it (all but 15 MB). It is on the disk as well, and a resumed Pi reads from there what it
-      // needs again (it uses 18 MB of the 49 in a session; the rest was for starting). The saved machine is 9 MB
-      // smaller without it.
-      const pid = (await vm.exec("sh", ["-c", `for d in /proc/[0-9]*; do [ "$(cat $d/comm 2>/dev/null)" = ${AGENT} ] && echo \${d#/proc/}; done`])).stdout.trim().split("\n")[0]; // (BusyBox's pgrep -x does not go by this name)
-      if (!pid) throw new Error(`no process named ${AGENT} in the guest`);
-      progress((await vm.exec("sh", ["-c", FILE_PAGES_OUT.replaceAll("PID", pid)], { user: "root" })).stdout.trim());
+      progress((await vm.exec("sh", ["-c", `awk '/^[0-9a-f]+-[0-9a-f]+ / { file = ($6 ~ /^\\//) } /^Rss:/ { if (file) r += $2 } END { printf "pages mapped from files and in memory at the end: %d MB", r / 1024 }' /proc/${pid}/smaps`], { user: "root" })).stdout.trim());
       // Have it draw its whole screen, which it does when its terminal changes size: that, and not all it has
       // written since it started, is what a terminal is shown first after a restore (snapshot.mjs).
       const redrawn = async () => { const from = bytes; await waitFor(() => bytes > from && performance.now() - last > 800, "its screen drawn again"); };
