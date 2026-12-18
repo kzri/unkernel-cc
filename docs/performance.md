@@ -81,6 +81,10 @@ is 47 MB and npm installs 172 MB for Pi (the libraries of other model providers 
   answers in Markdown (headings, lists, code in three languages, a table). After that the build types a line of
   text and deletes it, and starts a new session with `/new`. What all of this loaded and compiled is in the saved
   machine; the conversation is not.
+  - The made-up reply is long: some 1100 pieces over 23 s. In a session that starts cold, a reply costs 3.5 s of
+    the guest's CPU at first and 1.5 to 2 s from the fourth on, as Node compiles what draws it once more, to run
+    faster. With a reply a sixth as long, the first reply of a resumed session took 4.4 s of CPU and a key appeared
+    after 31 ms; now 3.1 s and 19 ms. A reply sixteen times as long gave the same as six.
   - The prompt is given to Pi as an argument, not typed: a typed prompt stays in the list that the up arrow
     goes through, across `/new`.
   - The file of the rehearsed session is removed. A test resumes the built machine and checks that the first

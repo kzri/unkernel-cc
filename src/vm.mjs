@@ -208,7 +208,7 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
     // first reply and takes 110 ms to show the first key. A made-up reply (it asks for a command, then answers in
     // Markdown), some typing and a new session leave all of that done in the saved machine, with no conversation.
     // settleMs: how long to let Pi run at its input screen at least. progress(text) is called once a second while waiting.
-    async snapshot({ buildId, deflate, cols = 120, rows = 40, timeoutMs = 180_000, settleMs = 5_000, progress = () => {} }) {
+    async snapshot({ buildId, deflate, cols = 120, rows = 40, timeoutMs = 240_000, settleMs = 5_000, progress = () => {} }) {
       rehearsal = rehearsalApi();
       const chunks = [];
       let bytes = 0, last = performance.now(), ended = false, seen = "";
@@ -345,9 +345,14 @@ for f in *.txt; do echo "$f"; done
 
 > A quotation, and a last paragraph of plain text that is long enough to be wrapped at the edge of the screen, as most paragraphs of a reply are.
 `;
+// The reply is sent six times over, in some 1100 pieces, 20 ms apart (Pi draws its screen for a piece that comes
+// 16 ms or more after the last): Node compiles a function anew, to run faster, once it has run often enough, and
+// what draws a reply gets there over the first three or four replies of a session. Measured on the resumed
+// machine: after one copy of the reply, the first reply of a session took 4.4 s of the guest's CPU and a key
+// appeared after 31 ms; after six, 3.1 s and 19 ms; after sixteen, the same.
 const rehearsalApi = () => {
-  const pieces = REHEARSAL_REPLY.match(/[\s\S]{1,6}/g);
-  return mockApi({ deltas: pieces.length, intervalMs: 12, words: (i) => pieces[i] });
+  const pieces = REHEARSAL_REPLY.repeat(6).match(/[\s\S]{1,6}/g);
+  return mockApi({ deltas: pieces.length, intervalMs: 20, words: (i) => pieces[i] });
 };
 // Fills all but 32 MB of the guest's free memory with zeros (a file in memory), and frees it again.
 const ZERO_FREE_MEMORY = `sync; echo 3 > /proc/sys/vm/drop_caches
