@@ -15,7 +15,7 @@ const DROP_REQUEST = ["host", "connection", "content-length", "transfer-encoding
 const REASON = { 200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 413: "Payload Too Large", 429: "Too Many Requests", 500: "Internal Server Error", 529: "Overloaded" };
 const DROP_RESPONSE = ["content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive"];
 
-export function apiBridge({ upstream = ANTHROPIC, gateway = false, getKey = () => "", log = () => {}, fetchImpl = (...a) => fetch(...a) } = {}) {
+export function apiBridge({ upstream = ANTHROPIC, gateway = false, getKey = () => "", log = () => {}, fetchImpl = (...a) => fetch(...a), batchMs = 0 } = {}) {
   return async (c) => {
     const reader = c.stdin.getReader();
     const writer = c.stdout.getWriter();
@@ -91,13 +91,34 @@ export function apiBridge({ upstream = ANTHROPIC, gateway = false, getKey = () =
     let head = `HTTP/1.1 ${res.status} ${res.statusText || REASON[res.status] || "Status"}\r\n`; // HTTP/2 responses carry no reason phrase
     for (const [name, value] of res.headers) if (!DROP_RESPONSE.includes(name)) head += `${name}: ${value}\r\n`;
     await writer.write(enc.encode(head + "connection: close\r\n\r\n"));
-    if (res.body) { // pass on what arrives as it arrives (streaming responses go straight through)
+    if (res.body) {
+      // Pass on what arrives as it arrives, but not more often than every batchMs (a number, or a function that
+      // gives it for this response): what arrives sooner than that after the last piece waits and goes along with
+      // the next. The bytes and their order are untouched. (A streamed reply comes in dozens of pieces a second,
+      // and an agent that draws its screen for each of them draws it less often this way; the first piece is never
+      // held back.)
+      const every = typeof batchMs === "function" ? batchMs() : batchMs;
       const from = res.body.getReader();
+      let held = [], passedAt = -Infinity, timer = 0, writing = Promise.resolve(), failed = null;
+      const pass = () => {
+        clearTimeout(timer); timer = 0;
+        if (!held.length) return;
+        const bytes = held.length === 1 ? held[0] : new Uint8Array(held.reduce((n, piece) => n + piece.length, 0));
+        if (held.length > 1) { let at = 0; for (const piece of held) { bytes.set(piece, at); at += piece.length; } }
+        held = []; passedAt = performance.now();
+        writing = writing.then(() => writer.write(bytes)).catch((err) => { failed ??= err; });
+      };
       for (;;) {
         const { done, value } = await from.read();
+        if (failed) { from.cancel().catch(() => {}); throw failed; } // the program has closed the connection
         if (done) break;
-        await writer.write(value);
+        held.push(value);
+        const wait = every - (performance.now() - passedAt);
+        if (wait <= 0) pass(); else timer ||= setTimeout(pass, wait);
       }
+      pass();
+      await writing;
+      if (failed) throw failed;
     }
     log({ phase: "done", method, path, status: res.status, ms: Date.now() - started }); // all of it has been passed on
     await writer.close();

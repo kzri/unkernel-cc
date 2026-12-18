@@ -96,6 +96,40 @@ test("a streamed response is passed on chunk by chunk, in order", async () => {
   assert.ok(written.length >= 1 + parts.length, `expected the head and ${parts.length} separate body writes, got ${written.length}`);
 });
 
+// With batchMs, what arrives within that time of the last piece that was passed on goes along with the next one.
+test("pieces that arrive close together are passed on together: the same bytes, in fewer writes, the first at once", async () => {
+  const parts = Array.from({ length: 30 }, (_, i) => `event: delta\ndata: {"n":${i},"text":"\u65e5\u672c\u8a9e ${i}"}\n\n`);
+  let firstSentAt = 0;
+  const up = upstream(() => new Response(new ReadableStream({ async start(ctrl) { firstSentAt = performance.now(); for (const p of parts) { ctrl.enqueue(enc.encode(p)); await new Promise((r) => setTimeout(r, 5)); } ctrl.close(); } }), { headers: { "content-type": "text/event-stream" } }));
+  const written = [];
+  const c = { stdin: new ReadableStream({ start(ctrl) { ctrl.enqueue(enc.encode("POST /v1/messages HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}")); ctrl.close(); } }), stdout: new WritableStream({ write(chunk) { written.push([performance.now(), chunk.slice()]); } }), signal: new AbortController().signal };
+  await apiBridge({ fetchImpl: up.fetchImpl, batchMs: 60 })(c);
+  assert.equal(parse(dec.decode(Buffer.concat(written.map(([, chunk]) => chunk)))).body, parts.join(""));
+  const body = written.slice(1); // after the head
+  assert.ok(body.length >= 2 && body.length <= 6, `30 pieces over 150 ms, passed on every 60 ms: ${body.length} writes`);
+  assert.ok(body[0][0] - firstSentAt < 40, `the first piece is not held back (${(body[0][0] - firstSentAt).toFixed(0)} ms)`);
+  assert.equal(dec.decode(body[0][1]), parts[0]); // (the last write is what was held when the reply ended)
+  for (let i = 2; i < body.length - 1; i++) assert.ok(body[i][0] - body[i - 1][0] >= 50, `writes ${i - 1} and ${i} are ${(body[i][0] - body[i - 1][0]).toFixed(0)} ms apart`);
+});
+
+test("a piece that is held is passed on when the reply ends, without waiting", async () => {
+  const up = upstream(() => new Response(new ReadableStream({ start(ctrl) { ctrl.enqueue(enc.encode("one")); ctrl.enqueue(enc.encode("two")); ctrl.close(); } })));
+  const { c, text } = connection(["GET / HTTP/1.1\r\n\r\n"]);
+  const started = performance.now();
+  await apiBridge({ fetchImpl: up.fetchImpl, batchMs: 5000 })(c);
+  assert.equal(parse(text()).body, "onetwo");
+  assert.ok(performance.now() - started < 1000);
+});
+
+test("when the program has closed its connection, the reply is no longer read", async () => {
+  let cancelled = false, sent = 0;
+  const up = upstream(() => new Response(new ReadableStream({ async pull(ctrl) { await new Promise((r) => setTimeout(r, 5)); if (++sent > 200) ctrl.close(); else ctrl.enqueue(enc.encode("x")); }, cancel() { cancelled = true; } })));
+  let writes = 0;
+  const c = { stdin: new ReadableStream({ start(ctrl) { ctrl.enqueue(enc.encode("GET / HTTP/1.1\r\n\r\n")); ctrl.close(); } }), stdout: new WritableStream({ write() { if (++writes > 2) throw new Error("closed"); } }), signal: new AbortController().signal };
+  await assert.rejects(apiBridge({ fetchImpl: up.fetchImpl, batchMs: 20 })(c), /closed/);
+  assert.ok(cancelled && sent < 200, `read ${sent} of 200 pieces`);
+});
+
 test("an upstream status without a reason phrase still gets one (HTTP/2 has none)", async () => {
   const up = upstream(() => new Response('{"type":"error"}', { status: 401, statusText: "" }));
   const { c, text } = connection(["GET / HTTP/1.1\r\n\r\n"]);

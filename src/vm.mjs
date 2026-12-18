@@ -26,7 +26,7 @@ export const WORK = "/home/user/work";
 //   { mock: use the mock API, settings: more Pi settings (~/.pi/agent/settings.json), env: extra environment variables,
 //     askTrust: let Pi ask whether the work folder is trusted, memoryMiB, disk: LazyDisk options,
 //     kernel: more createKernel options, fetchImpl: a function to use instead of fetch() for API calls,
-//     cold: boot even if there is a snapshot }
+//     cold: boot even if there is a snapshot, batchMs: how long the bridge holds the pieces of a reply together }
 // Anything that changes how the guest or Pi is set up (settings, env, askTrust, memoryMiB, kernel, workOnDisk)
 // also means a boot: the snapshot was taken with the defaults.
 export async function createMachine(parts, { onBridge = () => {}, onFiles = () => {}, log = () => {}, files = [], test = {} } = {}) {
@@ -85,7 +85,7 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
   const options = (disk) => ({
     kernel, distro, disks: [disk],
     mounts: test.workOnDisk ? {} : { [WORK]: work }, // test.workOnDisk: keep ~/work on the guest's disk instead (for comparison; nothing is saved)
-    commands: { "api-bridge": apiBridge({ upstream: API, gateway: isGateway(API), getKey: () => key, log: bridged, fetchImpl: (...a) => (rehearsal ?? upstream)(...a) }) },
+    commands: { "api-bridge": apiBridge({ upstream: API, gateway: isGateway(API), getKey: () => key, log: bridged, fetchImpl: (...a) => (rehearsal ?? upstream)(...a), batchMs: () => (rehearsal ? 0 : test.batchMs ?? BATCH_MS) }) }, // (the rehearsal is to have Pi draw often)
     log,
     ...test.kernel,
   });
@@ -302,6 +302,12 @@ const inflated = async (part) => { const bytes = await part; return bytes[0] ===
 
 // The guest's memory. A snapshot fixes it: the page resumes with what the snapshot was taken with.
 const MEMORY_MIB = 2048;
+// The pieces of a streamed reply reach Pi together when they arrive within this many milliseconds of the last
+// that was passed on (bridge.mjs). Pi draws its screen for every piece that reaches it on its own, and the API
+// sends dozens a second: with the mock's forty, the first reply of a resumed session takes 2.1 s of the guest's
+// CPU instead of 3.2 s, and the text still moves ten times a second. (Held for 50 ms a reply took a fifth more
+// CPU than for 100 ms, for 150 ms a tenth less.)
+const BATCH_MS = 100;
 // The command that starts Pi (scripts/mkdisk.mjs installs it; its process goes by the same name), the folder with
 // its settings, and what stands in its settings for the API key.
 const AGENT = "pi";
