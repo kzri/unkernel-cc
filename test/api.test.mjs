@@ -51,7 +51,7 @@ test("the page's words name where the key goes", () => {
   assert.equal(direct["gateway-chip"], "");
   const gateway = apiTexts("https://litellm.example:4000/anthropic");
   assert.equal(gateway["key-label"], "API key");
-  assert.equal(gateway["key-sub"], "Start a session with your key for litellm.example:4000.");
+  assert.equal(gateway["key-sub"], "With your key for litellm.example:4000.");
   assert.equal(gateway["key-hint"], "The key stays in this page and is sent only to litellm.example:4000.");
   assert.match(gateway["gateway-chip"], /class="chip gateway".*<span>litellm\.example:4000<\/span>/);
   assert.match(apiTexts("http://litellm.internal:4000")["key-hint"], /sent only to litellm\.internal:4000\. That connection is not encrypted\.$/);

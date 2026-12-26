@@ -5,7 +5,7 @@
   /* Surfaces, from the deepest up */
   --void: #04060a; --canvas: #06080d; --panel: #0b0f17; --raise-2: #161d2d; --raise-3: #1d263a;
   --line: rgb(150 170 210 / .13); --line-2: rgb(150 170 210 / .22); --line-3: rgb(150 170 210 / .34);
-  --text: #edf0f7; --text-2: #b6bece; --muted: #8792a8; --faint: #68748d;
+  --text: #edf0f7; --text-2: #b6bece; --muted: #8792a8; --faint: #7a87a1;
   /* The accent */
   --gold-1: #f7ead0; --gold-2: #e2c792; --gold-3: #c5a368; --gold-4: #9a7b47;
   --gold-soft: rgb(226 199 146 / .12); --gold-line: rgb(226 199 146 / .36);
@@ -113,8 +113,8 @@ input:disabled { opacity: .6; }
 .mark { flex: none; filter: drop-shadow(0 4px 14px rgb(226 199 146 / .28)); }
 .chip.quiet { background: rgb(4 6 10 / .35); }
 .gate-hero { grid-area: hero; min-width: 0; }
-h1 { margin: 18px 0 0; font: 500 clamp(32px, 3.15vw, 46px)/1.1 var(--serif); letter-spacing: -.014em; text-wrap: balance; color: var(--text); background: linear-gradient(180deg, #fff 35%, #cfd6e6); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
-.lead { margin-top: 18px; font-size: 15.5px; line-height: 1.6; color: var(--text-2); }
+h1 { margin: 18px 0 0; padding-bottom: .14em; font: 500 clamp(32px, 3.15vw, 46px)/1.1 var(--serif); letter-spacing: -.014em; text-wrap: balance; color: var(--text); background: linear-gradient(180deg, #fff 35%, #cfd6e6); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+.lead { margin-top: 12px; font-size: 15.5px; line-height: 1.6; color: var(--text-2); }
 .assure { list-style: none; margin: 34px 0 0; padding: 0; display: grid; gap: 16px; }
 .assure li { display: flex; gap: 15px; align-items: flex-start; }
 .assure b { display: block; font-size: 13.5px; font-weight: 600; letter-spacing: -.003em; }
@@ -344,6 +344,6 @@ button.tool[aria-expanded="true"] { color: var(--gold-2); background: rgb(150 17
   #panes { flex-direction: column; gap: var(--gap); }
   #side { flex: 0 0 42%; flex-direction: row; gap: var(--gap); }
   #files-pane, #shell-pane { flex: 1 1 0; }
-  .splitter { display: none; }
+  .splitter, #side .pane-head code { display: none; }
   #st-version, #appbar .chip, .crumb, #appbar .sep.wide { display: none; }
 }

@@ -35,7 +35,7 @@
       <h1>Pi on a Linux that runs inside this page.</h1>
       <p class="lead">No server and no install. One HTML file, opened straight from disk.</p>
       <ul class="assure">
-        <li><span class="tile"><i class="i i-key"></i></span><div><b>Your key stays in this browser</b><span>It is sent only to {{api-host}} and never given to the guest.</span></div></li>
+        <li><span class="tile"><i class="i i-key"></i></span><div><b>Your key stays out of Linux</b><span>The page adds it to API calls. Nothing that runs in the guest ever sees it.</span></div></li>
         <li><span class="tile"><i class="i i-box"></i></span><div><b>Sealed in this page</b><span>Pi runs commands without asking first, in a Linux guest that has no network. Only its API calls leave the page.</span></div></li>
         <li><span class="tile"><i class="i i-database"></i></span><div><b>Your work is kept</b><span>Everything in ~/work is saved in this browser between sessions.</span></div></li>
       </ul>
@@ -44,7 +44,7 @@
     <form id="key-form" class="card" autocomplete="off">
       <div class="card-head">
         <span class="tile gold"><i class="i i-lock"></i></span>
-        <div><h2>Sign in</h2><p class="sub">{{key-sub}}</p></div>
+        <div><h2>Start a session</h2><p class="sub">{{key-sub}}</p></div>
       </div>
       <label for="key">{{key-label}}</label>
       <div class="field">
