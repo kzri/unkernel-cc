@@ -68,6 +68,16 @@ export async function runSelftest(suite, app) {
       check("every step of the startup is marked done", $("system").dataset.state === "done" && steps.length === 4 && steps.every((li) => li.classList.contains("done") && !li.classList.contains("now")), steps.map((li) => `${li.textContent}:${li.className}`).join(" "));
       check("the key screen says what is running and how long it took", /Pi \d+\.\d+\.\d+Linux \d+\.[^ ]+(Resumed|Started) in \d+\.\d s/.test($("boot-facts").textContent), $("boot-facts").textContent);
       check("versions are shown in the status bar", /Pi \d+\.\d+\.\d+ . Linux \d+\./.test($("st-version").textContent), $("st-version").textContent);
+      // The browser itself keeps requests to the API's address, on the page and in a worker like the one Linux runs in
+      const refusals = `addEventListener("securitypolicyviolation", (e) => { if (e.effectiveDirective === "connect-src") tell(e.blockedURI); });`;
+      const elsewhere = [new URL(app.api).origin + ".blocked.invalid/x", "https://blocked.invalid/x"];
+      const onPage = [], inWorker = [];
+      document.addEventListener("securitypolicyviolation", (e) => { if (e.effectiveDirective === "connect-src") onPage.push(e.blockedURI); });
+      const probe = URL.createObjectURL(new Blob([`const tell = (uri) => postMessage(uri); ${refusals} for (const url of ${JSON.stringify(elsewhere)}) fetch(url).catch(() => {});`], { type: "text/javascript" }));
+      const worker = new Worker(probe); worker.onmessage = ({ data }) => inWorker.push(data);
+      for (const url of elsewhere) fetch(url).catch(() => {});
+      check("the browser refuses requests to any other address, from the page and from its worker", await waitFor(() => onPage.length === 2 && inWorker.length === 2), `page ${JSON.stringify(onPage)}, worker ${JSON.stringify(inWorker)}`);
+      worker.terminate(); URL.revokeObjectURL(probe);
       // Entering the key
       $("key").value = "  sk-ant-selftest\n"; $("remember").checked = false;
       $("key-form").requestSubmit();

@@ -3,13 +3,15 @@
 //  API_URL=https://gateway.example npm run build     Pi's API calls go to this gateway instead of
 //                         api.anthropic.com (src/api.mjs). OUT=<file> writes somewhere else (the tests use it).
 //
-// Two markers in src/index.html are replaced:
+// Three markers in src/index.html are replaced:
+//  <!-- build:csp -->      what the browser is to allow the page (a Content-Security-Policy)
 //  <!-- build:style -->    the xterm CSS + the icons (src/icons.mjs) + src/style.css
 //  <!-- build:scripts -->  the embedded data as base64 (kernel and Alpine gzipped; the Pi disk and the
 //                          snapshot of the started machine, if there is one, are packed already) and
 //                          src/worker.mjs, src/early.mjs and src/main.mjs, each bundled into one script.
 //                          The order matters: the browser reads the file front to back, and early.mjs starts
 //                          resuming the snapshot as soon as it has been read, before the disk (most of the file).
+import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
@@ -41,6 +43,22 @@ const pageJs = await bundle("src/main.mjs");
 const workerJs = await bundle("src/worker.mjs", { format: "iife", define: { ...common.define, "import.meta.url": JSON.stringify("https://unkernel.invalid/") } });
 const earlyJs = await bundle("src/early.mjs", { format: "iife" });
 
+// ---- What the page may do (Content-Security-Policy) ----
+// The browser holds the page to this whatever its code does: requests go to the API's address and nowhere else, and
+// only the two scripts of this build run (named by their hashes; the worker is started from a blob: URL and is held
+// to the same). WebAssembly is needed for the kernel, and inline styles because xterm.js writes its own.
+const sha256 = (text) => `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
+const CSP = Object.entries({
+  "default-src": "'none'",
+  "script-src": `${sha256(earlyJs)} ${sha256(pageJs)} blob: 'wasm-unsafe-eval'`,
+  "worker-src": "blob:",
+  "connect-src": `${API}/ data:`, // data: is how src/loader.mjs decodes base64 where the browser has no call for it
+  "style-src": "'unsafe-inline'",
+  "img-src": "data: blob:",
+  "base-uri": "'none'",
+  "form-action": "'none'",
+}).map(([name, value]) => `${name} ${value}`).join("; ");
+
 // ---- Split the template at the markers ----
 const template = fillTexts(readFileSync(root("src/index.html"), "utf8"), API); // the words that name where API calls go
 const cut = (text, mark) => {
@@ -48,7 +66,8 @@ const cut = (text, mark) => {
   if (!m) throw new Error(`src/index.html has no <!-- build:${mark} --> marker`);
   return [text.slice(0, m.index), text.slice(m.index + m[0].length)];
 };
-const [head, afterStyle] = cut(template, "style");
+const [top, afterCsp] = cut(template, "csp");
+const [head, afterStyle] = cut(afterCsp, "style");
 const [body, tail] = cut(afterStyle, "scripts");
 const css = readFileSync(root("node_modules/@xterm/xterm/css/xterm.css"), "utf8") + "\n" + iconsCss() + readFileSync(root("src/style.css"), "utf8");
 
@@ -61,7 +80,7 @@ const embed = async (id, bytes) => {
   await put(bytes.toString("base64"));
   await put(`</script>\n`);
 };
-await put(`${head}<style>\n${css}</style>\n${body}`);
+await put(`${top}<meta http-equiv="Content-Security-Policy" content="${CSP}">\n${head}<style>\n${css}</style>\n${body}`);
 await put(`<script type="text/plain" id="worker-src">${workerJs}</script>\n`);
 await embed("kernel", gzipSync(readFileSync(root("node_modules/unkernel/dist/unkernel.wasm")), { level: 9 }));
 await embed("distro", gzipSync(readFileSync(await fetchDistro("alpine")), { level: 9 })); // the Alpine image distributed by unkernel (downloaded on first use)

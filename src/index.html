@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- build:csp (replaced with the Content-Security-Policy; it has to come before anything it applies to) -->
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#070a10">
@@ -39,7 +41,7 @@
       </ul>
     </section>
 
-    <form id="key-form" class="card" autocomplete="off" onsubmit="return false">
+    <form id="key-form" class="card" autocomplete="off">
       <div class="card-head">
         <span class="tile gold"><i class="i i-lock"></i></span>
         <div><h2>Sign in</h2><p class="sub">{{key-sub}}</p></div>
@@ -98,7 +100,7 @@
         <dt>Commands</dt><dd>Pi runs what the model asks for without asking you first. They run in this page's Linux, which has no network and only the files of ~/work.</dd>
         <dt>Hidden tab</dt><dd>Pi is paused while it is idle and the tab is hidden. Work in progress goes on.</dd>
         <dt>Closing the tab</dt><dd>Ends the conversation. The files in ~/work stay.</dd>
-        <dt>Saved key</dt><dd>Stays until you start once with &ldquo;Save key in this browser&rdquo; unchecked. Nothing on this screen removes it.</dd>
+        <dt>Saved key</dt><dd>Stays until you start once with &ldquo;Save key in this browser&rdquo; unchecked. Nothing on this screen removes it. Other HTML files opened from disk in this browser can read it.</dd>
       </dl>
     </div>
   </header>
