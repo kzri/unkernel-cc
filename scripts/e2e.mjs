@@ -6,7 +6,7 @@
 //   node scripts/e2e.mjs gateway         a page built for a gateway (API_URL=...), against a stand-in gateway on this computer
 //   node scripts/e2e.mjs perf            measurements (add MEMORY=1 or MEMORY=gc for the browser's memory use)
 // Environment: CHROME (the browser binary), PAGE (another HTML file), SHOT (a folder to save a screenshot per run),
-// WINDOW (the window size, "1440,820" by default), VERBOSE=1 (print the detail of passing checks too),
+// SCHEME (light or dark: how the system is set, "light" by default), WINDOW (the window size, "1440,820" by default), VERBOSE=1 (print the detail of passing checks too),
 // QUERY (more page switches to add to every load, e.g. QUERY='env={"BUN_JSC_useJIT":"0"}' to compare a setting).
 import { execFileSync, execSync, spawn } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -80,6 +80,7 @@ async function load(query, profile, shot, page = PAGE) {
     const evaluate = async (expression) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result?.result?.value;
     await send("Runtime.enable");
     await send("Performance.enable");
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: process.env.SCHEME ?? "light" }] });
 
     const t0 = Date.now();
     let done = false;

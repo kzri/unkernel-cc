@@ -41,10 +41,8 @@ export function apiTexts(api) {
   return {
     "api-host": host,
     "key-label": gateway ? "API key" : "Anthropic API key",
-    "key-sub": gateway ? `With your key for ${host}.` : "With your own Anthropic API key.",
     "key-placeholder": gateway ? "sk-…" : "sk-ant-…",
     "key-hint": `The key stays in this page and is sent only to ${host}.${isUnencrypted(api) ? " That connection is not encrypted." : ""}`,
-    "gateway-chip": gateway ? `<span class="chip gateway" data-tip="Pi's API calls go to this gateway, not to api.anthropic.com."><i class="i i-link"></i><span>${host}</span></span>` : "",
   };
 }
 export function fillTexts(html, api) {

@@ -46,7 +46,7 @@ builds a page whose API calls go to a gateway that speaks the Anthropic API, suc
 
 ## Run
 
-1. Open `dist/unkernel-cc.html` in Chrome.
+1. Open `dist/unkernel-cc.html` in Chrome. The picture on the left is that file, drawn to scale: every cell is the same number of bytes, fuller in colour where the data is denser, and it fills in as the browser reads the file.
 2. Enter your Anthropic API key and press **Start**.
 3. Use Pi on the left. The right side shows the work folder (`~/work`) and a Linux shell.
 
@@ -55,7 +55,7 @@ builds a page whose API calls go to a gateway that speaks the Anthropic API, suc
 - **Upload** (or drop files on the Files panel) puts files into `~/work`; **Download all** saves it as a `.tar.gz`. Both are buttons at the top of the Files panel. Files dropped on Pi are uploaded and named in the prompt.
 - Click a file to view it, code in colour. The view follows the file as it changes, and can copy or download it.
 - Pi handles the mouse itself: the wheel scrolls the conversation, and text selected with the mouse is copied. Hold Option (Shift on Windows and Linux) to select text with the terminal instead. Links open in a new tab.
-- Drag the dividers to resize the panels (double-click to reset); **Hide panel** in the top bar gives Pi the whole width. The button next to it lists these tips.
+- Drag the dividers to resize the panels (double-click to reset); **Hide panel** in the top bar gives Pi the whole width. The buttons next to it list these tips and switch between light and dark (the page follows the system until you do).
 - The status bar shows what Pi is doing, the last API calls (a bar for each, taller for slower) and whether the files are saved.
 - While the tab is hidden and Pi is idle, it is paused to save power; it resumes when the tab is shown again.
 - Closing the tab ends the conversation (the browser asks first); the files stay.
@@ -77,9 +77,9 @@ node scripts/e2e.mjs live    # the real API with a fake key: expects a 401 (need
 - The page resumes a machine that was saved at build time with Pi already running, so every load continues that same Pi process. Before it was saved, Pi answered one made-up prompt and was given a new session: what it loads and compiles on first use is then done already, and the conversation starts empty each time ([docs/performance.md](docs/performance.md)). Add `?start=cold` to the URL to boot and start Pi instead.
 - The guest has no network. Only Pi's API calls leave the page, straight to `api.anthropic.com` (or to the gateway the page was built for); the key is added on the page side and is never given to the guest. So when the API rejects the key, Pi shows the error it got (`401`, `authentication_error`) and nothing inside Pi can put it right (its `/login` is not what holds the key here): reload the page and enter another key.
 - Two things keep the key and your files from going anywhere else: the page forwards only calls to `/v1/messages` and `/v1/models` of that one address (`src/bridge.mjs`), and a Content-Security-Policy written by the build has the browser refuse any other address. What such a call carries is up to what runs in the guest, so treat files from strangers with the usual care.
-- Pi runs with one extension, which the page writes into its settings folder (`~/.pi/agent/extensions/unkernel-cc.js`): it slows the indicator beside "Working" from twelve frames a second to four. Pi lays out its screen for every frame, which in an emulated Linux is a fifth of a core for as long as the model thinks ([docs/performance.md](docs/performance.md)).
+- Pi runs with one extension, which the page writes into its settings folder (`~/.pi/agent/extensions/unkernel-cc.js`), and one theme, which names the terminal's own colours so that Pi follows the page between light and dark. The extension slows the indicator beside "Working" from twelve frames a second to four. Pi lays out its screen for every frame, which in an emulated Linux is a fifth of a core for as long as the model thinks ([docs/performance.md](docs/performance.md)).
 - Pi does not look for a newer version or a newer list of models (`PI_OFFLINE`), and what needs a network (`/share`, `pi install`, `pi update`) does not work.
-- The built HTML contains Pi and its npm packages, Node.js, the Linux kernel (GPL-2.0) and Alpine Linux packages; passing it on means meeting each of their licenses. This repository holds only the source and build steps.
+- The built HTML contains Pi and its npm packages, Node.js, the Linux kernel (GPL-2.0) and Alpine Linux packages, and the typeface Bricolage Grotesque (SIL Open Font License); passing it on means meeting each of their licenses. This repository holds only the source and build steps.
 
 ## License
 

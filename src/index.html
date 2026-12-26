@@ -5,73 +5,50 @@
 <!-- build:csp (replaced with the Content-Security-Policy; it has to come before anything it applies to) -->
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#070a10">
+<meta name="color-scheme" content="light dark">
 <title>unkernel-cc</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23f7ead0'/%3E%3Cstop offset='.5' stop-color='%23e2c792'/%3E%3Cstop offset='1' stop-color='%23a98650'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='1' y='1' width='30' height='30' rx='8' fill='%23090c13' stroke='url(%23g)' stroke-width='1.5'/%3E%3Cpath d='M9 11.5l5.5 4.5L9 20.5' fill='none' stroke='url(%23g)' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M16.5 21h7' stroke='%23edf0f7' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23ff5c38' d='M2 2h8v8H2z'/%3E%3Cpath fill='%23ffc21a' d='M12 2h18v8H12z'/%3E%3Cpath fill='%23ff9fcb' d='M2 12h28v8H2z'/%3E%3Cpath fill='%234355ff' d='M2 22h28v8H2z'/%3E%3C/svg%3E">
 <!-- build:style (replaced with the xterm CSS and src/style.css) -->
 </head>
 <body>
-<!-- The gradient of the mark, defined once for every copy of it on the page -->
+<!-- The mark: the map of the key screen in small. Defined once for every copy of it on the page. -->
 <svg class="defs" width="0" height="0" aria-hidden="true" focusable="false"><defs>
-  <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f7ead0"/><stop offset=".5" stop-color="#e2c792"/><stop offset="1" stop-color="#a98650"/></linearGradient>
-  <symbol id="mark" viewBox="0 0 32 32"><rect x="1" y="1" width="30" height="30" rx="8" fill="#090c13" stroke="url(#gold)" stroke-width="1.4"/><path d="M9 11.5l5.5 4.5L9 20.5" fill="none" stroke="url(#gold)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.5 21h7" stroke="#edf0f7" stroke-width="2.4" stroke-linecap="round"/></symbol>
+  <symbol id="mark" viewBox="0 0 28 28"><path class="m1" d="M0 0h8v8H0z"/><path class="m2" d="M10 0h18v8H10z"/><path class="m3" d="M0 10h28v8H0z"/><path class="m4" d="M0 20h28v8H0z"/></symbol>
 </defs></svg>
 
 <!-- The {{...}} marks are the words that depend on where API calls go; the build fills them in (src/api.mjs). -->
-<!-- 1. The key screen. It covers the work screen until a key is accepted. -->
+<!-- 1. The key screen. It covers the work screen until a key is accepted. On the left this file, drawn to scale
+     (src/map.mjs); on the right what it is and the key. -->
 <div id="gate">
-  <div class="gate-bg" aria-hidden="true"><i class="glow a"></i><i class="glow b"></i><i class="rings"></i><i class="grid"></i></div>
-  <div class="gate-inner">
+  <div id="map" role="img" aria-label="This file, drawn to scale: what takes how much of it">
+    <canvas id="map-cells" aria-hidden="true"></canvas>
+    <div id="map-labels"><!-- build:map-labels --></div>
+  </div>
+  <div class="gate-side">
     <header class="gate-brand">
-      <svg class="mark" width="34" height="34" aria-hidden="true"><use href="#mark"/></svg>
-      <span class="wordmark">unkernel<b>-cc</b></span>
+      <span class="brand"><svg class="mark" width="22" height="22" aria-hidden="true"><use href="#mark"/></svg><span class="wordmark">unkernel-cc</span></span>
       <span class="grow"></span>
-      <span class="chip quiet"><i class="i i-shield"></i>Runs in this tab</span>
+      <button type="button" class="tool theme-toggle" aria-label="Switch between light and dark"><i class="i i-contrast"></i></button>
     </header>
-
-    <section class="gate-hero" aria-label="About">
-      <p class="eyebrow">Pi &middot; in a single file</p>
-      <h1>Pi on a Linux that runs inside this page.</h1>
-      <p class="lead">No server and no install. One HTML file, opened straight from disk.</p>
-      <ul class="assure">
-        <li><span class="tile"><i class="i i-key"></i></span><div><b>Your key stays out of Linux</b><span>The page adds it to API calls. Nothing that runs in the guest ever sees it.</span></div></li>
-        <li><span class="tile"><i class="i i-box"></i></span><div><b>Sealed in this page</b><span>Pi runs commands without asking first, in a Linux guest that has no network. Only its API calls leave the page.</span></div></li>
-        <li><span class="tile"><i class="i i-database"></i></span><div><b>Your work is kept</b><span>Everything in ~/work is saved in this browser between sessions.</span></div></li>
-      </ul>
-    </section>
-
-    <form id="key-form" class="card" autocomplete="off">
-      <div class="card-head">
-        <span class="tile gold"><i class="i i-lock"></i></span>
-        <div><h2>Start a session</h2><p class="sub">{{key-sub}}</p></div>
-      </div>
-      <label for="key">{{key-label}}</label>
-      <div class="field">
-        <i class="i i-key lead-icon"></i>
-        <input id="key" type="password" placeholder="{{key-placeholder}}" autocomplete="off" spellcheck="false" autocapitalize="off">
-        <button id="key-show" type="button" class="ghost" aria-pressed="false" aria-controls="key">Show</button>
-      </div>
-      <p class="hint"><i class="i i-shield"></i><span id="key-hint">{{key-hint}}</span></p>
-      <label class="check"><input id="remember" type="checkbox" checked><span class="box"><i class="i i-check"></i></span><span>Save key in this browser (unencrypted)</span></label>
-      <button id="go" class="primary big"><span>Start</span><i class="i i-arrow-right"></i></button>
-      <button id="skip" type="button" class="ghost" hidden>Start without checking</button>
-      <p id="msg" role="status" aria-live="polite"></p>
-    </form>
-
-    <section id="system" class="system" data-state="running" aria-label="Startup">
-      <div class="system-head">
-        <span class="eyebrow">System</span>
-        <span id="boot" aria-live="polite">Unpacking&hellip;</span>
-      </div>
+    <div class="gate-main">
+      <h1>A Linux computer in this one file, with Pi on it.</h1>
+      <p class="lead">Pi is a coding agent. It runs commands without asking you first, inside a Linux that has no network. No server, no install.</p>
+      <form id="key-form" autocomplete="off">
+        <label for="key">{{key-label}}</label>
+        <div class="field">
+          <input id="key" type="password" placeholder="{{key-placeholder}}" autocomplete="off" spellcheck="false" autocapitalize="off">
+          <button id="key-show" type="button" aria-pressed="false" aria-controls="key">Show</button>
+        </div>
+        <p id="key-hint" class="hint">{{key-hint}}</p>
+        <label class="check"><input id="remember" type="checkbox" checked><span class="box"><i class="i i-check"></i></span><span>Save key in this browser (unencrypted)</span></label>
+        <button id="go" class="primary"><span>Start</span><i class="i i-arrow-right"></i></button>
+        <button id="skip" type="button" class="plain" hidden>Start without checking</button>
+        <p id="msg" role="status" aria-live="polite"></p>
+      </form>
+    </div>
+    <section id="system" data-state="running" aria-label="Startup">
       <div class="progress" role="progressbar" aria-label="Startup" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="boot-progress"><i id="boot-bar"></i></div>
-      <ol class="steps" id="boot-steps" aria-hidden="true">
-        <li data-at="0"><i class="pip"></i>Unpack</li>
-        <li data-at="35"><i class="pip"></i>Linux</li>
-        <li data-at="60"><i class="pip"></i>Pi</li>
-        <li data-at="100"><i class="pip"></i>Ready</li>
-      </ol>
-      <p id="boot-facts" class="facts"></p><!-- what is running, filled in as it becomes known -->
+      <p><b id="boot" aria-live="polite">Unpacking&hellip;</b><span id="boot-facts"></span></p><!-- the facts: what is running, filled in as it becomes known -->
     </section>
   </div>
 </div>
@@ -79,19 +56,14 @@
 <!-- 2. The work screen: a bar on top, Pi on the left, the work folder and a shell on the right, a status bar below. -->
 <div id="app">
   <header id="appbar">
-    <span class="brand"><svg class="mark" width="24" height="24" aria-hidden="true"><use href="#mark"/></svg><span class="wordmark">unkernel<b>-cc</b></span></span>
-    <span class="sep wide" aria-hidden="true"></span>
-    <span class="crumb"><i class="i i-folder"></i><span>Workspace</span><code>~/work</code></span>
+    <span class="brand"><svg class="mark" width="18" height="18" aria-hidden="true"><use href="#mark"/></svg><span class="wordmark">unkernel-cc</span></span>
     <span class="grow"></span>
-    <span class="chip" data-tip="The Linux guest has no network. Only Pi's API calls leave this page, straight to {{api-host}}."><i class="i i-shield"></i>Sandboxed</span>
-    <span class="chip" data-tip="The API key is kept on the page side and is never given to the guest."><i class="i i-lock"></i>Key protected</span>
-    {{gateway-chip}}
-    <span class="sep" aria-hidden="true"></span>
+    <span class="egress" data-tip="The Linux in this page has no network. Only Pi's API calls leave the page, and they go only here. Your key is added on the way out and is never given to Linux.">Connects only to <b id="egress-host">{{api-host}}</b></span>
+    <button type="button" class="tool theme-toggle" data-tip="Switch between light and dark"><i class="i i-contrast"></i><span class="label sr">Light or dark</span></button>
     <button id="help" class="tool" aria-expanded="false" aria-controls="help-pop" data-tip="Good to know"><i class="i i-info"></i><span class="label sr">Tips</span></button>
     <button id="side-toggle" class="tool" aria-pressed="true" aria-controls="side" data-tip="Show or hide the files and the shell"><i class="i i-panel"></i><span class="label sr">Hide panel</span></button>
-    <i class="busy" aria-hidden="true"></i>
-    <div id="help-pop" class="pop card" role="dialog" aria-label="Good to know" hidden>
-      <p class="eyebrow">Good to know</p>
+    <div id="help-pop" class="pop" role="dialog" aria-label="Good to know" hidden>
+      <h2>Good to know</h2>
       <dl>
         <dt><kbd id="help-select">Shift</kbd> + drag</dt><dd>Selects text in a terminal, also while a program there uses the mouse.</dd>
         <dt>Drop files</dt><dd>On a panel, to upload them into ~/work. Dropped on Pi, their paths go into the prompt.</dd>
@@ -107,15 +79,15 @@
   <main id="panes">
     <section id="agent-pane" class="pane" aria-label="Pi">
       <header class="pane-head">
-        <i class="i i-sparkle badge"></i><span class="title">Pi</span><span id="agent-title" class="subtitle"></span><span class="grow"></span>
-        <button id="restart" class="ghost with-icon" data-tip="Start Pi again (files are kept)"><i class="i i-refresh"></i><span>Restart</span></button>
+        <span class="title">Pi</span><span id="agent-title" class="subtitle"></span><span class="grow"></span>
+        <button id="restart" class="plain" data-tip="Start Pi again (files are kept)">Restart</button>
+        <i class="busy" aria-hidden="true"></i>
       </header>
       <div class="pane-body">
         <div id="term" class="term"></div>
         <div id="starting" class="overlay quiet" hidden><p><i class="spinner" aria-hidden="true"></i>Starting Pi&hellip;</p></div>
         <div id="ended" class="overlay" hidden>
-          <div class="card dialog">
-            <span class="tile"><i class="i i-power"></i></span>
+          <div class="dialog">
             <div><p class="dialog-title">Pi has exited.</p><p class="dialog-sub">The files in ~/work are kept.</p></div>
             <button id="again" class="primary">Restart</button>
           </div>
@@ -127,7 +99,7 @@
     <aside id="side">
       <section id="files-pane" class="pane" aria-label="Work folder">
         <header class="pane-head">
-          <i class="i i-folder badge"></i><span class="title">Files</span><code>~/work</code><span class="grow"></span>
+          <span class="title">Files</span><code>~/work</code><span class="grow"></span>
           <button id="upload" class="tool" data-tip="Upload files into ~/work (or drop them on this panel)"><i class="i i-upload"></i><span class="label sr">Upload</span></button>
           <button id="download-all" class="tool" data-tip="Download ~/work as a .tar.gz"><i class="i i-download"></i><span class="label sr">Download all</span></button>
           <button id="wipe" class="tool" data-tip="Delete everything in ~/work"><i class="i i-trash"></i><span class="label sr">Clear</span></button>
@@ -136,7 +108,6 @@
         <div class="pane-body" id="files-body">
           <div id="tree-wrap">
             <div id="empty" class="empty">
-              <span class="tile"><i class="i i-folder-open"></i></span>
               <b>No files yet</b>
               <p>Files that Pi or the shell create appear here. Drop files on this panel to upload them.</p>
             </div>
@@ -144,12 +115,12 @@
           </div>
           <div id="viewer" hidden>
             <div class="viewer-head">
-              <button id="viewer-back" type="button" class="ghost with-icon" aria-label="Back to the file list"><i class="i i-chevron-left"></i><span>Files</span></button>
+              <button id="viewer-back" type="button" class="plain" aria-label="Back to the file list"><i class="i i-chevron-left"></i><span>Files</span></button>
               <i id="viewer-icon" class="i i-file fi"></i><b id="viewer-name"></b><span id="viewer-size" class="muted"></span>
               <button id="viewer-copy" type="button" class="tool" data-tip="Copy the text of this file"><i class="i i-copy"></i><span class="label sr">Copy</span></button>
               <button id="viewer-save" type="button" class="tool" data-tip="Download this file"><i class="i i-download"></i><span class="label sr">Download</span></button>
             </div>
-            <div id="viewer-text" class="code" tabindex="0"></div>
+            <div id="viewer-text" tabindex="0"></div>
             <div id="viewer-image" hidden><img id="viewer-img" alt=""></div>
           </div>
           <div id="drop-hint" class="drop-hint" hidden><span><i class="i i-upload"></i>Drop to upload into ~/work</span></div>
@@ -157,15 +128,15 @@
       </section>
       <div id="split-y" class="splitter y" role="separator" aria-orientation="horizontal" aria-label="Resize the shell" tabindex="0"></div>
       <section id="shell-pane" class="pane" aria-label="Shell">
-        <header class="pane-head"><i class="i i-terminal badge"></i><span class="title">Shell</span><code>~/work</code></header>
+        <header class="pane-head"><span class="title">Shell</span></header>
         <div class="pane-body"><div id="shell" class="term"></div></div>
       </section>
     </aside>
   </main>
   <footer id="status">
     <span id="st-state" class="pill" data-state="starting"><i class="dot"></i><span id="st-state-text">Starting</span></span>
-    <span id="st-api" class="item" data-icon="activity" data-tip="Requests forwarded to {{api-host}}, and how long the last ones took"><span id="st-api-text"></span><span id="st-api-spark" class="spark" aria-hidden="true"></span></span>
-    <span id="st-files" class="item" data-icon="database" data-tip="The contents of ~/work are saved in this browser"></span>
+    <span id="st-api" class="item" data-tip="Requests forwarded to {{api-host}}, and how long the last ones took"><span id="st-api-text"></span><span id="st-api-spark" class="spark" aria-hidden="true"></span></span>
+    <span id="st-files" class="item" data-tip="The contents of ~/work are saved in this browser"></span>
     <span id="st-note" class="item note" role="status" aria-live="polite"></span>
     <span class="grow"></span>
     <span id="st-version" class="item muted"></span>
@@ -173,6 +144,6 @@
 </div>
 
 <pre id="selftest-out" hidden></pre>
-<!-- build:scripts (replaced with the embedded data and the bundled src/worker.mjs and src/main.mjs) -->
+<!-- build:scripts (replaced with src/map.mjs, the embedded data and the bundled src/worker.mjs, src/early.mjs and src/main.mjs) -->
 </body>
 </html>

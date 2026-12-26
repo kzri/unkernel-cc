@@ -48,17 +48,14 @@ test("the page's words name where the key goes", () => {
   assert.equal(direct["api-host"], "api.anthropic.com");
   assert.equal(direct["key-label"], "Anthropic API key");
   assert.equal(direct["key-hint"], "The key stays in this page and is sent only to api.anthropic.com.");
-  assert.equal(direct["gateway-chip"], "");
   const gateway = apiTexts("https://litellm.example:4000/anthropic");
   assert.equal(gateway["key-label"], "API key");
-  assert.equal(gateway["key-sub"], "With your key for litellm.example:4000.");
   assert.equal(gateway["key-hint"], "The key stays in this page and is sent only to litellm.example:4000.");
-  assert.match(gateway["gateway-chip"], /class="chip gateway".*<span>litellm\.example:4000<\/span>/);
   assert.match(apiTexts("http://litellm.internal:4000")["key-hint"], /sent only to litellm\.internal:4000\. That connection is not encrypted\.$/);
 });
 
 test("the marks in the page are filled in, and an unknown one stops the build", () => {
-  assert.equal(fillTexts('<label>{{key-label}}</label> to {{api-host}}{{gateway-chip}}', ANTHROPIC), "<label>Anthropic API key</label> to api.anthropic.com");
+  assert.equal(fillTexts('<label>{{key-label}}</label> to {{api-host}}', ANTHROPIC), "<label>Anthropic API key</label> to api.anthropic.com");
   assert.equal(fillTexts("to {{api-host}}", "https://gw.example"), "to gw.example");
   assert.throws(() => fillTexts("{{no-such-mark}}", ANTHROPIC), /does not know: \{\{no-such-mark\}\}/);
   assert.equal(fillTexts("the {{...}} marks, and {{ spaced }}", ANTHROPIC), "the {{...}} marks, and {{ spaced }}", "only marks made of a name are touched");

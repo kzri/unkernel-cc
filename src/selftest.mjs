@@ -64,9 +64,11 @@ export async function runSelftest(suite, app) {
       if (start === "restored") check("a resumed Pi is ready as soon as it is taken over", app.timeline.agentReady - app.timeline.launched < 100, `${Math.round(app.timeline.agentReady - app.timeline.launched)} ms after the launch`);
       for (const t = performance.now(); performance.now() - t < 3000 && !/Ready/.test($("boot").textContent);) await sleep(50);
       check("startup progress reports Ready once the input screen is drawn", /Ready/.test($("boot").textContent), $("boot").textContent);
-      const steps = [...$("boot-steps").children];
-      check("every step of the startup is marked done", $("system").dataset.state === "done" && steps.length === 4 && steps.every((li) => li.classList.contains("done") && !li.classList.contains("now")), steps.map((li) => `${li.textContent}:${li.className}`).join(" "));
-      check("the key screen says what is running and how long it took", /Pi \d+\.\d+\.\d+Linux \d+\.[^ ]+(Resumed|Started) in \d+\.\d s/.test($("boot-facts").textContent), $("boot-facts").textContent);
+      check("and marks the startup as done", $("system").dataset.state === "done" && $("boot-progress").getAttribute("aria-valuenow") === "100", $("system").dataset.state);
+      const names = [...$("map-labels").children].filter((p) => p.getClientRects().length).map((p) => p.dataset.part);
+      check("the picture of the file names each embedded part", names.join(" ") === (start === "restored" ? "kernel distro snapshot disk" : names.join(" ")) && names.length >= 3, names.join(" "));
+      check("and is filled once the file has been read", await waitFor(() => { const c = $("map-cells"), corner = c.getContext("2d").getImageData(c.width - 30, c.height - 30, 30, 30).data; return corner.some((value, i) => i % 4 === 3 && value > 120); })); // (what is not read yet is drawn at 13%)
+      check("the key screen says what is running and how long it took", /^(Resumed|Started) in \d+\.\d s, Pi \d+\.\d+\.\d+, Linux \d+\./.test($("boot-facts").textContent), $("boot-facts").textContent);
       check("versions are shown in the status bar", /Pi \d+\.\d+\.\d+ . Linux \d+\./.test($("st-version").textContent), $("st-version").textContent);
       // The browser itself keeps requests to the API's address, on the page and in a worker like the one Linux runs in
       const refusals = `addEventListener("securitypolicyviolation", (e) => { if (e.effectiveDirective === "connect-src") tell(e.blockedURI); });`;
@@ -124,10 +126,10 @@ export async function runSelftest(suite, app) {
       if (app.params.get("early") === "0") check("without the early start, the page hands everything to the worker itself", app.timeline.earlyStart === undefined && app.machine.mode === "worker", `mode ${app.machine.mode}`);
       await waitFor(() => /Ready/.test($("boot").textContent));
       check("startup progress reports Ready", /Ready/.test($("boot").textContent) && $("boot-bar").style.width === "100%", $("boot").textContent);
-      if (app.params.get("fill")) { $("key").value = "sk-ant-example-key-0123456789"; $("msg").textContent = "Saved key loaded. Press Start."; }
+      if (app.params.get("fill")) { $("key").value = "sk-ant-example-key-0123456789"; $("msg").textContent = "Saved key loaded. Press Start."; await sleep(1200); }
     }
 
-    else if (suite === "demo") { // a populated work screen, for screenshots (&view=<path> opens a file, &title=<text> sets a session title, &side=hidden hides the right column)
+    else if (suite === "demo") { // a populated work screen, for screenshots (&view=<path> opens a file, &title=<text> sets a session title, &talk=1 has a reply under way, &talk=end a finished one, &end=1 ends Pi, &press=<id> presses a button, &side=hidden hides the right column)
       check("Pi is ready", Number.isFinite(await ready()));
       await start();
       await app.machine.exec("mkdir -p src tests docs && printf 'def answer():\\n    return 6 * 7\\n\\n\\nif __name__ == \"__main__\":\\n    print(answer())\\n' > src/main.py && printf 'from src.main import answer\\n\\n\\ndef test_answer():\\n    assert answer() == 42\\n' > tests/test_main.py && printf '# demo\\n\\nA small project.\\n' > README.md && printf '# Notes\\n' > docs/notes.md");
@@ -135,7 +137,10 @@ export async function runSelftest(suite, app) {
       await sleep(1200);
       if (app.params.get("view")) { await app.openFile(app.params.get("view")); await sleep(300); }
       if (app.params.get("title")) { app.terms.agent.write(`\x1b]0;\u03c0 - ${app.params.get("title")} - work\x07`); app.terms.agent.options.linkHandler.hover(new MouseEvent("mousemove"), "https://pi.dev/"); await sleep(200); }
+      if (app.params.get("talk")) { app.agent.write("mock-tool: cat src/main.py"); await sleep(300); app.agent.write("\r"); await sleep(app.params.get("talk") === "end" ? 14000 : 3000); }
       if (app.params.get("side") === "hidden") { $("side-toggle").click(); await sleep(600); }
+      if (app.params.get("end")) { app.agent.kill(); await sleep(1500); }
+      if (app.params.get("press")) { $(app.params.get("press")).click(); await sleep(300); }
       check("the work folder is listed", rows().length >= 7, rows().join(" "));
     }
 
@@ -182,7 +187,7 @@ export async function runSelftest(suite, app) {
       // (Pi asks for the gateway's models too, with another limit. Nothing sent to a gateway declares a browser.)
       const checks = seen.filter((r) => r.path === "/v1/models?limit=1"); // the page's own checks of a key
       check("the key went as a bearer token, never in Anthropic's own header", seen.length >= 3 && seen.every((r) => r.authorization === "Bearer" && !r.xApiKey && !r.browserHeader) && checks.length === 2 && seen.filter((r) => !r.accepted).length === 1, JSON.stringify(seen.map((r) => [r.path.split("?")[0], r.authorization, r.accepted, r.xApiKey, r.browserHeader])));
-      check("the work screen names the gateway", document.querySelector(".chip.gateway")?.textContent === host && $("st-api").dataset.tip.includes(host) && /API 200 in/.test($("st-api").textContent), `${document.querySelector(".chip.gateway")?.textContent} | ${$("st-api").textContent}`);
+      check("the work screen names the gateway", $("egress-host").textContent === host && $("st-api").dataset.tip.includes(host) && /API 200 in/.test($("st-api").textContent), `${$("egress-host").textContent} | ${$("st-api").textContent}`);
     }
 
     else if (suite === "layout") {
@@ -218,6 +223,15 @@ export async function runSelftest(suite, app) {
       check("a button says what it does when the pointer rests on it", tip.classList.contains("on") && tip.textContent === $("upload").dataset.tip && inView(tip), tip.textContent);
       $("upload").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); await sleep(50);
       check("and stops saying it when pressed", tip.hidden);
+      // Light and dark: the page, both terminals and the choice for the next time
+      const luminance = (colour) => { const [r, g, b] = colour.match(/[\d.]+/g).map(Number); return (r + g + b) / 765; };
+      const look = () => ({ page: luminance(getComputedStyle(document.body).backgroundColor) > .5, agent: app.terms.agent.options.theme.background === "#ffffff", shell: app.terms.shell.options.theme.background === "#ffffff" });
+      const toggle = document.querySelector("#appbar .theme-toggle"), at = look();
+      toggle.click(); await sleep(100);
+      const other = look();
+      check("the page and its terminals change between light and dark together", new Set(Object.values(at)).size === 1 && new Set(Object.values(other)).size === 1 && at.page !== other.page, JSON.stringify([at, other]));
+      check("the choice is remembered", JSON.parse(localStorage.getItem("unkernel-cc:layout") ?? "{}").theme === (other.page ? "light" : "dark"), localStorage.getItem("unkernel-cc:layout"));
+      toggle.click();
       check("the shell runs commands in the work folder", Number.isFinite(await shellRun("pwd; echo SHELL-$((6*7))", /\/home\/user\/work[\s\S]*SHELL-42/)));
       const before = out.shell.length; app.shell.write("exit\n"); await sleep(1500);
       check("the shell is reopened after exit", !!app.shell && Number.isFinite(await shellRun("echo BACK-$((1+1))", /BACK-2/)), `${out.shell.length - before} bytes since exit`);
@@ -262,6 +276,8 @@ export async function runSelftest(suite, app) {
       await write("agent", "\x1b]0;\u03c0 - work\x07"); await sleep(100);
       check("the title of a session without a name is not repeated there", $("agent-title").textContent === "" && document.title === "\u03c0 - work · unkernel-cc", `${$("agent-title").textContent}|${document.title}`);
       check("the terminals let Option (Shift elsewhere) select text while a program tracks the mouse", app.terms.agent.options.macOptionClickForcesSelection === true);
+      const wide = $("term").querySelector(".xterm-rows > div");
+      check("the last column is not cut off", getComputedStyle(wide).overflowX === "visible", getComputedStyle(wide).overflowX);
       // The mouse: Pi asks to be told of every movement, and the terminal reports it only while a button is held
       check("Pi is told of the mouse moving only while a button is held", app.terms.agent.modes.mouseTrackingMode === "drag", app.terms.agent.modes.mouseTrackingMode);
       let reports = "";

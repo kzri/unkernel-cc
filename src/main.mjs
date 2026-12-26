@@ -81,22 +81,18 @@ function note(text, { warn = false, ms = 4000 } = {}) {
   noteTimer = setTimeout(() => { status.note = null; renderStatusSoon(); }, ms);
   renderStatusSoon();
 }
-let bootStep = 0; // the step startup is at; a failure stays on it
-function setBoot(text, percent, state = "running") { // startup on the key screen: a line of text, a bar and the steps
+function setBoot(text, percent, state = "running") { // startup on the key screen: a line of text and a bar
   $("boot").textContent = text;
   $("boot-bar").style.width = `${percent}%`;
   $("boot-progress").setAttribute("aria-valuenow", String(percent));
   $("system").dataset.state = state; // running, done or failed
-  const steps = [...$("boot-steps").children];
-  if (state !== "failed") bootStep = percent >= 100 ? steps.length : steps.findLastIndex((li) => Number(li.dataset.at) <= percent);
-  for (const [i, li] of steps.entries()) { li.classList.toggle("done", i < bootStep); li.classList.toggle("now", i === bootStep); }
 }
-// What is running, under the steps: the versions once the machine is there, and how long it took to be ready.
+// What is running, after it: how long it took to be ready, and the versions once the machine is there.
 function renderFacts() {
   const facts = [];
-  if (machine) facts.push(["sparkle", `Pi ${machine.info.agentVersion}`], ["terminal", `Linux ${machine.info.kernelVersion}`]);
-  if (timeline.agentReady) facts.push(["activity", `${machine?.info.start === "restored" ? "Resumed" : "Started"} in ${(timeline.agentReady / 1000).toFixed(1)} s`]);
-  $("boot-facts").replaceChildren(...facts.map(([shape, text]) => { const el = document.createElement("span"); el.append(icon(shape), text); return el; }));
+  if (timeline.agentReady) facts.push(`${machine?.info.start === "restored" ? "Resumed" : "Started"} in ${(timeline.agentReady / 1000).toFixed(1)} s`);
+  if (machine) facts.push(`Pi ${machine.info.agentVersion}`, `Linux ${machine.info.kernelVersion}`);
+  $("boot-facts").textContent = facts.join(", ");
 }
 const setLabel = (id, text) => { $(id).querySelector(".label").textContent = text; }; // a button with an icon: its words
 const icon = (name, cls = "") => { const i = document.createElement("i"); i.className = `i i-${name} ${cls}`; return i; };
@@ -477,6 +473,23 @@ document.addEventListener("visibilitychange", () => {
   else if (status.paused) { agent?.kill("CONT"); status.paused = false; renderStatusSoon(); }
 });
 
+// ---- Light and dark ----
+// The page follows the system until it is told otherwise; the choice is kept with the panel sizes and put on the page
+// by map.mjs before the first paint. The terminals take their colours along (terminal.mjs), Pi's included.
+const dark = matchMedia("(prefers-color-scheme: dark)");
+const isDark = () => (document.documentElement.dataset.theme ?? (dark.matches ? "dark" : "light")) === "dark";
+function applyTheme() {
+  for (const { setDark } of [agentTerm, shellTerm]) setDark(isDark());
+  window.__map?.redraw();
+}
+for (const button of document.querySelectorAll(".theme-toggle")) button.addEventListener("click", () => {
+  document.documentElement.dataset.theme = isDark() ? "light" : "dark";
+  savedLayout.set({ ...savedLayout.get(), theme: document.documentElement.dataset.theme });
+  applyTheme();
+});
+dark.addEventListener("change", applyTheme);
+applyTheme();
+
 // ---- The dividers, and hiding the right column ----
 {
   const layout = savedLayout.get();
@@ -494,6 +507,7 @@ document.addEventListener("visibilitychange", () => {
 }
 
 // ---- Start in the background: Linux, then Pi and the shell, while the user deals with the key ----
+window.__map?.done(); // the file has been read to its end
 setBoot("Unpacking…", 0);
 const started = (async () => {
   const early = window.__early?.worker ? window.__early : null; // the worker early.mjs started while the page was loading
@@ -534,7 +548,7 @@ async function begin(key) {
   try {
     await started;
     await machine.setKey(key);
-    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) { $("gate").classList.add("leaving"); await sleep(320); } // fades (style.css)
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) { $("gate").classList.add("leaving"); await sleep(420); } // goes up, row by row (style.css)
     $("gate").hidden = true;
     $("gate").classList.remove("leaving");
     agentTerm.refit(); shellTerm.refit();
