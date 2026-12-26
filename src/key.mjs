@@ -18,6 +18,7 @@ export async function verifyKey(key, { api, gateway = false, fetchImpl = (...a) 
     if (attempt) await new Promise((r) => setTimeout(r, retryDelayMs)); // the failure may have been transient
     try {
       const res = await fetchImpl(`${api}/v1/models?limit=1`, {
+        redirect: "error", // the key goes to this address and to no other
         headers: { ...keyHeaders(key, gateway), "anthropic-version": "2023-06-01", ...browserHeaders(gateway) },
       });
       return { state: res.status === 401 ? "invalid" : "ok", detail: "" };

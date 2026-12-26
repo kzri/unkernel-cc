@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { apiBridge, mockApi } from "../src/bridge.mjs";
+import { apiBridge, mockApi, targetOf } from "../src/bridge.mjs";
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -24,15 +24,15 @@ function parse(text) {
 }
 const upstream = (handler) => { const seen = []; return { seen, fetchImpl: async (url, init) => { seen.push({ url, method: init.method, headers: Object.fromEntries(init.headers), body: init.body ? dec.decode(init.body) : undefined }); return handler(url, init); } }; };
 
-test("a GET is forwarded with the host's key and the response comes back as HTTP/1.1", async () => {
+test("a call is forwarded with the host's key and the response comes back as HTTP/1.1", async () => {
   const up = upstream(() => new Response('{"ok":true}', { status: 200, headers: { "content-type": "application/json", "request-id": "req_1" } }));
   const log = [];
-  const { c, text } = connection(["GET /v1/models?limit=1 HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nAuthorization: Bearer placeholder\r\nUser-Agent: pi\r\nAccept-Encoding: gzip\r\nConnection: keep-alive\r\nX-Custom: 1\r\n\r\n"]);
+  const { c, text } = connection(["POST /v1/messages?beta=true HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nAuthorization: Bearer placeholder\r\nUser-Agent: pi\r\nAccept-Encoding: gzip\r\nConnection: keep-alive\r\nX-Custom: 1\r\n\r\n"]);
   await apiBridge({ upstream: "https://api.example", getKey: () => "real-key", log: (e) => log.push(e), fetchImpl: up.fetchImpl })(c);
 
   const sent = up.seen[0];
-  assert.equal(sent.url, "https://api.example/v1/models?limit=1");
-  assert.equal(sent.method, "GET");
+  assert.equal(sent.url, "https://api.example/v1/messages?beta=true");
+  assert.equal(sent.method, "POST");
   assert.equal(sent.headers["x-api-key"], "real-key");                      // the real key is added here...
   assert.equal(sent.headers.authorization, undefined);                      // ...and the guest's placeholder is dropped
   assert.equal(sent.headers["anthropic-dangerous-direct-browser-access"], "true");
@@ -45,7 +45,7 @@ test("a GET is forwarded with the host's key and the response comes back as HTTP
   assert.equal(res.headers["request-id"], "req_1");
   assert.equal(res.headers.connection, "close");
   assert.equal(res.body, '{"ok":true}');
-  assert.deepEqual(log.map((e) => [e.phase, e.method, e.path, e.status]), [["request", "GET", "/v1/models?limit=1", undefined], ["response", "GET", "/v1/models?limit=1", 200], ["done", "GET", "/v1/models?limit=1", 200]]);
+  assert.deepEqual(log.map((e) => [e.phase, e.method, e.path, e.status]), [["request", "POST", "/v1/messages?beta=true", undefined], ["response", "POST", "/v1/messages?beta=true", 200], ["done", "POST", "/v1/messages?beta=true", 200]]);
 });
 
 test("to a gateway the key goes as a bearer token, under the gateway's path, and the bridge adds nothing meant for Anthropic", async () => {
@@ -61,11 +61,36 @@ test("to a gateway the key goes as a bearer token, under the gateway's path, and
   assert.equal(sent.headers["anthropic-beta"], "a,b");
 });
 
-test("without a host key the guest's credentials pass through unchanged", async () => {
+test("without a host key a call goes out with no credentials, not with the guest's", async () => {
   const up = upstream(() => new Response("", { status: 204 }));
-  const { c } = connection(["GET / HTTP/1.1\r\nx-api-key: from-guest\r\n\r\n"]);
+  const { c } = connection(["POST /v1/messages HTTP/1.1\r\nx-api-key: from-guest\r\nauthorization: Bearer from-guest\r\n\r\n"]);
   await apiBridge({ getKey: () => "", fetchImpl: up.fetchImpl })(c);
-  assert.equal(up.seen[0].headers["x-api-key"], "from-guest");
+  assert.equal(up.seen[0].headers["x-api-key"], undefined);
+  assert.equal(up.seen[0].headers.authorization, undefined);
+});
+
+// The key must not leave for another host, whatever a program in the guest puts in the place of the path.
+test("only the calls an agent needs leave the page, and only to the API's own address", async () => {
+  const api = "https://api.example", gw = "https://gateway.example:4000/anthropic";
+  assert.equal(targetOf(api, "POST", "/v1/messages?beta=true"), `${api}/v1/messages?beta=true`);
+  assert.equal(targetOf(api, "POST", "/v1/messages/count_tokens"), `${api}/v1/messages/count_tokens`);
+  assert.equal(targetOf(gw, "POST", "/v1/messages"), `${gw}/v1/messages`);
+  assert.equal(targetOf(api, "GET", "/v1/models?limit=100"), `${api}/v1/models?limit=100`);
+  const refused = [
+    ["POST", ".attacker.example/v1/messages"], ["POST", "@attacker.example/v1/messages"], ["POST", ":pw@attacker.example/v1/messages"], ["POST", "1/v1/messages"],
+    ["POST", "https://attacker.example/v1/messages"], ["POST", ""], ["POST", undefined], ["POST", "/v1/files"], ["POST", "/v1/messages/../files"],
+    ["POST", "/v1/messages/%2e%2e/files"], ["POST", "/v1/messages/batches"], ["POST", "\\\\attacker.example/v1/messages"], ["GET", "/v1/messages"], ["POST", "/v1/models"], ["DELETE", "/v1/files/x"],
+  ];
+  for (const base of [api, gw]) for (const [method, path] of refused) assert.equal(targetOf(base, method, path), null, `${method} ${path} on ${base}`);
+  assert.equal(targetOf(gw, "POST", "/../v1/messages"), null); // above the gateway's own path
+
+  const up = upstream(() => new Response("ok"));
+  const log = [];
+  const { c, text } = connection(["POST .attacker.example/v1/messages HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}"]);
+  await apiBridge({ upstream: api, getKey: () => "real-key", log: (e) => log.push(e.phase), fetchImpl: up.fetchImpl })(c);
+  assert.equal(up.seen.length, 0);
+  assert.equal(parse(text()).status, "HTTP/1.1 403 Forbidden");
+  assert.deepEqual(log, ["request", "error"]);
 });
 
 test("a POST body with Content-Length is read across chunk boundaries", async () => {
@@ -82,7 +107,7 @@ test("a POST body with Content-Length is read across chunk boundaries", async ()
 
 test("a chunked request body is reassembled", async () => {
   const up = upstream(() => new Response("ok"));
-  const { c } = connection(["POST /x HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n", "7\r\n, world\r\n0\r\n\r\n"]);
+  const { c } = connection(["POST /v1/messages HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n", "7\r\n, world\r\n0\r\n\r\n"]);
   await apiBridge({ fetchImpl: up.fetchImpl })(c);
   assert.equal(up.seen[0].body, "hello, world");
 });
@@ -116,7 +141,7 @@ test("pieces that arrive close together are passed on together: the same bytes, 
 
 test("a piece that is held is passed on when the reply ends, without waiting", async () => {
   const up = upstream(() => new Response(new ReadableStream({ start(ctrl) { ctrl.enqueue(enc.encode("one")); ctrl.enqueue(enc.encode("two")); ctrl.close(); } })));
-  const { c, text } = connection(["GET / HTTP/1.1\r\n\r\n"]);
+  const { c, text } = connection(["POST /v1/messages HTTP/1.1\r\n\r\n"]);
   const started = performance.now();
   await apiBridge({ fetchImpl: up.fetchImpl, batchMs: 5000 })(c);
   assert.equal(parse(text()).body, "onetwo");
@@ -127,21 +152,21 @@ test("when the program has closed its connection, the reply is no longer read", 
   let cancelled = false, sent = 0;
   const up = upstream(() => new Response(new ReadableStream({ async pull(ctrl) { await new Promise((r) => setTimeout(r, 5)); if (++sent > 200) ctrl.close(); else ctrl.enqueue(enc.encode("x")); }, cancel() { cancelled = true; } })));
   let writes = 0;
-  const c = { stdin: new ReadableStream({ start(ctrl) { ctrl.enqueue(enc.encode("GET / HTTP/1.1\r\n\r\n")); ctrl.close(); } }), stdout: new WritableStream({ write() { if (++writes > 2) throw new Error("closed"); } }), signal: new AbortController().signal };
+  const c = { stdin: new ReadableStream({ start(ctrl) { ctrl.enqueue(enc.encode("POST /v1/messages HTTP/1.1\r\n\r\n")); ctrl.close(); } }), stdout: new WritableStream({ write() { if (++writes > 2) throw new Error("closed"); } }), signal: new AbortController().signal };
   await assert.rejects(apiBridge({ fetchImpl: up.fetchImpl, batchMs: 20 })(c), /closed/);
   assert.ok(cancelled && sent < 200, `read ${sent} of 200 pieces`);
 });
 
 test("an upstream status without a reason phrase still gets one (HTTP/2 has none)", async () => {
   const up = upstream(() => new Response('{"type":"error"}', { status: 401, statusText: "" }));
-  const { c, text } = connection(["GET / HTTP/1.1\r\n\r\n"]);
+  const { c, text } = connection(["POST /v1/messages HTTP/1.1\r\n\r\n"]);
   await apiBridge({ fetchImpl: up.fetchImpl })(c);
   assert.equal(parse(text()).status, "HTTP/1.1 401 Unauthorized");
 });
 
 test("a failed fetch becomes a 502 the client can read", async () => {
   const log = [];
-  const { c, text } = connection(["GET / HTTP/1.1\r\n\r\n"]);
+  const { c, text } = connection(["POST /v1/messages HTTP/1.1\r\n\r\n"]);
   await apiBridge({ log: (e) => log.push(e), fetchImpl: async () => { throw new TypeError("Failed to fetch"); } })(c);
   const res = parse(text());
   assert.equal(res.status, "HTTP/1.1 502 Bad Gateway");

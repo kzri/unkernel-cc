@@ -7,6 +7,8 @@
 //
 // The API key is added on the host. The guest only needs a placeholder; the real key never enters it.
 // upstream is api.anthropic.com or, with gateway: true, a gateway that speaks the same API (src/api.mjs).
+// What runs in the guest is not trusted: it may be following instructions from a file it was given. So only the
+// calls of ALLOWED leave, only to upstream, and always with the host's key or none; anything else gets a 403.
 import { ANTHROPIC, browserHeaders, keyHeaders } from "./api.mjs";
 
 // Not passed on from the guest: what belongs to its own connection, and its word that it is a browser calling
@@ -14,7 +16,20 @@ import { ANTHROPIC, browserHeaders, keyHeaders } from "./api.mjs";
 const DROP_REQUEST = ["host", "connection", "content-length", "transfer-encoding", "accept-encoding", "keep-alive", "expect", "user-agent", "origin", "referer", "anthropic-dangerous-direct-browser-access"];
 const REASON = { 200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 413: "Payload Too Large", 429: "Too Many Requests", 500: "Internal Server Error", 529: "Overloaded" };
 const DROP_RESPONSE = ["content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive"];
+const ALLOWED = ["POST /v1/messages", "POST /v1/messages/count_tokens", "GET /v1/models"]; // what an agent needs; the key opens more than that (files, batches, ...)
 const UNHELD = 4; // the pieces of a response that are passed on at once whatever batchMs says
+
+// The address a request of the guest goes to, or null when it is not one of ALLOWED. The path is the guest's own
+// text, so it is judged by where the whole address leads once it is parsed: joined to a host, ".example.com/x" would
+// make another host of it, and "/v1/messages/../files" another call.
+export function targetOf(upstream, method, path) {
+  if (!path?.startsWith("/")) return null;
+  let url, base;
+  try { url = new URL(upstream + path); base = new URL(upstream); } catch { return null; }
+  if (url.origin !== base.origin || url.username || url.password) return null;
+  const prefix = base.pathname.replace(/\/+$/, "");
+  return ALLOWED.some((call) => `${method} ${url.pathname}` === call.replace(" ", ` ${prefix}`)) ? url.href : null;
+}
 
 export function apiBridge({ upstream = ANTHROPIC, gateway = false, getKey = () => "", log = () => {}, fetchImpl = (...a) => fetch(...a), batchMs = 0 } = {}) {
   return async (c) => {
@@ -69,13 +84,19 @@ export function apiBridge({ upstream = ANTHROPIC, gateway = false, getKey = () =
       body = new Uint8Array(await new Blob(parts).arrayBuffer());
     }
 
-    // Replace the credentials with the host's API key; drop the placeholder the guest sent.
-    const key = getKey();
-    if (key) {
-      headers.delete("authorization");
-      headers.delete("x-api-key");
-      for (const [name, value] of Object.entries(keyHeaders(key, gateway))) headers.set(name, value);
+    const target = targetOf(upstream, method, path);
+    if (!target) {
+      log({ phase: "request", method, path });
+      log({ phase: "error", method, path, error: "not a call this page forwards", ms: 0 });
+      return reply("403 Forbidden", "bridge: this page forwards only calls to /v1/messages and /v1/models");
     }
+
+    // Replace the credentials with the host's API key; what the guest sent is dropped in any case (with a key of
+    // its own, a program could send the work folder to somebody else's account).
+    const key = getKey();
+    headers.delete("authorization");
+    headers.delete("x-api-key");
+    if (key) for (const [name, value] of Object.entries(keyHeaders(key, gateway))) headers.set(name, value);
     for (const name of DROP_REQUEST) headers.delete(name);
     for (const [name, value] of Object.entries(browserHeaders(gateway))) headers.set(name, value); // to Anthropic: declares a direct call from a browser
 
@@ -83,7 +104,7 @@ export function apiBridge({ upstream = ANTHROPIC, gateway = false, getKey = () =
     log({ phase: "request", method, path }); // every call is reported as it goes: request, then response and done, or error
     let res;
     try {
-      res = await fetchImpl(upstream + path, { method, headers, body: body?.length ? body : undefined, signal: c.signal });
+      res = await fetchImpl(target, { method, headers, redirect: "error", /* a redirect would take the key along */ body: body?.length ? body : undefined, signal: c.signal });
     } catch (err) {
       log({ phase: "error", method, path, error: String(err?.message ?? err), ms: Date.now() - started });
       return reply("502 Bad Gateway", `bridge: ${err?.message ?? err}`);
