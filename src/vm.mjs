@@ -132,16 +132,18 @@ export async function createMachine(parts, { onBridge = () => {}, onFiles = () =
   listener.stdout.cancel(); listener.stderr.cancel();
   if (test.workOnDisk) await vm.exec("mkdir", ["-p", WORK]);
   // Pi's settings. Its Anthropic provider is sent to the bridge, with a placeholder for a key (the bridge puts in
-  // the real one). The terminal is dark, so Pi need not find out. And the work folder is trusted up front: Pi asks
+  // the real one). Its colours are the page's (THEME below), and of what it lists at the start only its name and the
+  // keys are shown, not the extension that the page brings. And the work folder is trusted up front: Pi asks
   // before it loads extensions and settings that a folder brings along and keeps the answer in a file that is new
   // on every load, so it would ask every time; the folder only holds what the user made and saved in this browser.
   // (Open with ?trust=ask to be asked.) Without a network there is nothing to fetch from pi.dev (PI_OFFLINE: no
   // check for a newer version, no newer list of models), and with no clipboard in the guest, text that is copied
   // goes to the terminal, which hands it to the browser (PI_CLIPBOARD_OSC52).
-  const settings = { defaultProvider: "anthropic", defaultProjectTrust: test.askTrust ? "ask" : "always", theme: "dark", ...test.settings };
+  const settings = { defaultProvider: "anthropic", defaultProjectTrust: test.askTrust ? "ask" : "always", theme: THEME.name, quietStartup: "header", ...test.settings };
   const models = { providers: { anthropic: { baseUrl: BRIDGE_URL, apiKey: PLACEHOLDER_KEY } } };
   if (!restored) { // a restored Pi has read them already
     for (const [name, value] of [["settings.json", settings], ["models.json", models]]) await vm.exec("sh", ["-c", `mkdir -p ${CONFIG} && cat > ${CONFIG}/${name}`], { input: JSON.stringify(value) });
+    await vm.exec("sh", ["-c", `mkdir -p ${CONFIG}/themes && cat > ${CONFIG}/themes/${THEME.name}.json`], { input: JSON.stringify(THEME) });
     if (test.extension !== false) await vm.exec("sh", ["-c", `mkdir -p ${CONFIG}/extensions && cat > ${CONFIG}/extensions/unkernel-cc.js`], { input: EXTENSION });
   }
   const kernelVersion = (await vm.exec("uname", ["-r"])).stdout.trim();
@@ -352,6 +354,23 @@ const AGENT = "pi";
 const CONTROL_SEQUENCES = /\x1b\[[0-9;?<=>]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][0-9A-B]|\x1b[=>78]/g; // in terminal output: CSI, OSC, character sets, keypad and cursor saves
 const CONFIG = "/home/user/.pi/agent";
 const PLACEHOLDER_KEY = "placeholder";
+// Pi's colours, as numbers in the terminal's palette and not as colours of their own. What a number looks like is up to
+// the page (terminal.mjs), so a Pi that was saved with the machine follows the page from light to dark and back.
+// 0 to 15 are the terminal's own colours; the backgrounds are six numbers of the 256 that the page gives a tint to.
+const TINT = { blue: 17, green: 22, red: 52, pink: 53, yellow: 58, plain: 236 };
+const THEME = {
+  name: "unkernel-cc", appearance: "dark",
+  colors: {
+    accent: 4, border: 4, borderAccent: 5, borderMuted: 8, success: 2, error: 1, warning: 3, muted: 8, dim: 8, text: "", thinkingText: 8,
+    selectedBg: TINT.blue, scrollbarTrack: TINT.plain, scrollbarThumb: 8, searchMatchBg: TINT.yellow, searchMatchText: "",
+    userMessageBg: TINT.blue, userMessageText: "", customMessageBg: TINT.pink, customMessageText: "", customMessageLabel: 5,
+    toolPendingBg: TINT.plain, toolSuccessBg: TINT.green, toolErrorBg: TINT.red, toolTitle: "", toolOutput: 7,
+    mdHeading: 4, mdLink: 4, mdLinkUrl: 8, mdCode: 5, mdCodeBlock: "", mdCodeBlockBorder: 8, mdQuote: 7, mdQuoteBorder: 8, mdHr: 8, mdListBullet: 1,
+    toolDiffAdded: 2, toolDiffRemoved: 1, toolDiffContext: 8,
+    syntaxComment: 8, syntaxKeyword: 4, syntaxFunction: 5, syntaxVariable: "", syntaxString: 2, syntaxNumber: 1, syntaxType: 6, syntaxOperator: 7, syntaxPunctuation: 7,
+    thinkingOff: 8, thinkingMinimal: 8, thinkingLow: 6, thinkingMedium: 4, thinkingHigh: 5, thinkingXhigh: 1, thinkingMax: 1, bashMode: 2,
+  },
+};
 // An extension for Pi, which it loads from its settings folder when it starts. It slows the indicator that Pi shows
 // beside "Working" while it waits for the model: Pi's own has ten frames, 80 ms apart, and Pi lays out its whole
 // screen for each, which in this guest is a fifth of a core for as long as the model thinks. Four frames, 250 ms
