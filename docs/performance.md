@@ -217,8 +217,14 @@ falls differs with the state Node was saved in.
 - Removing the packages in `node_modules` that Pi never loads. Its own code is in one bundle (89 files) that
   holds all of them but two; the 60 MB of packages beside it are for extensions that import Pi's packages. An
   extension written in the page would stop working.
-- zstd in place of gzip (from the time this page ran Freehand: the HTML would be some 18% smaller): Chrome's
-  `DecompressionStream` unpacks neither zstd nor brotli, so the page would have to bring a decoder.
+- zstd in place of gzip: Chrome's `DecompressionStream` unpacks neither zstd nor brotli, so the page would have to
+  bring a decoder. In chunks as the disk has them (every fifth one tried, level 19) zstd is 12% smaller, which
+  makes the HTML some 8 MB smaller, and a decoder in JavaScript (fzstd) takes three times as long as gzip.
+- The embedded parts as bytes in a page of a one-byte encoding, with the few that HTML would change escaped, in
+  place of base64. For the disk (52 MB) that is 53 MB instead of 69 MB, and it decodes to the same bytes, but Chrome
+  reads that page in 0.32 s instead of 0.16 s and decoding takes 0.18 s instead of 0.01 s, for which it has a call
+  of its own with base64. (Escaping 32 more values, so that the text stays at one byte a character: 59 MB,
+  0.29 s and 0.18 s.) For all parts that is 33 MB less to keep and about twice the time to the input screen.
 - From the time this page ran Freehand or Claude Code, and not measured again: storing a page of the saved
   machine's memory once when it occurs twice (0.3 MB of 178 MB did), more guest memory, the work folder on the
   guest's disk instead of 9p, read-ahead on the disk; unkernel's own JIT off was about nine times slower.
